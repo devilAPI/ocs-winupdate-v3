@@ -1,0 +1,31 @@
+[
+  {
+    "source": "history",
+    "kb": "KB5031354",
+    "date": "2026-12-23T13:03:39.000Z",
+    "operation": "Installation",
+    "title": "Cumulative 😀 update | test"
+  },
+  {
+    "source": "history",
+    "kb": "KB5031354",
+    "date": "2026-12-23T13:03:39.000Z",
+    "operation": "Installation",
+    "title": "Cumulative 😀 update | test"
+  },
+  {
+    "source": "hotfix",
+    "kb": "",
+    "date": "",
+    "operation": "Installation",
+    "title": "Hotfix without KB"
+  },
+  {
+    "source": "history",
+    "kb": "KB5031354",
+    "date": "2026-12-23T13:03:39.000Z",
+    "operation": "Installation",
+    "title": "Cumulative 😀 update | test",
+    "status": "Succeeded"
+  }
+]

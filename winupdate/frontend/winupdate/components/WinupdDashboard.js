@@ -1,5 +1,11 @@
 // Dashboard: machine summary cards, status distribution pie (apexcharts is
 // registered globally by core), recent failed/aborted updates table.
+//
+// Requests go through the shared bounded-retry helper with abort/generation
+// protection (lib/request.js). The per-machine list the endpoint may return
+// is intentionally not stored: the dashboard only renders the aggregates.
+import { LatestRequestGate, requestWithRetry } from "../lib/request.js"
+
 export async function createComponent(api) {
 	const Alert = api.getComponent("Alert")
 	const Loader = api.getComponent("Loader")
@@ -14,7 +20,6 @@ export async function createComponent(api) {
 				loading: false,
 				errored: false,
 				errormsg: null,
-				machines: [],
 				machineCount: 0,
 				rebootPendingCount: 0,
 				statusCounts: {},
@@ -39,23 +44,38 @@ export async function createComponent(api) {
 			},
 		},
 
+		created() {
+			this.gate = new LatestRequestGate()
+		},
+
+		beforeUnmount() {
+			this.gate.cancel()
+		},
+
 		methods: {
 			async load() {
+				const token = this.gate.begin()
 				this.loading = true
 				this.errored = false
+				this.errormsg = null
 				try {
-					const res = await api.http.get("winupdate/dashboard/")
+					const res = await requestWithRetry(api.http, "winupdate/dashboard/", {
+						signal: token.signal,
+					})
+					if (!this.gate.isCurrent(token)) return
 					const d = res?.data || {}
-					this.machines = d.machines || []
 					this.machineCount = d.machine_count || 0
 					this.rebootPendingCount = d.reboot_pending_count || 0
 					this.statusCounts = d.status_counts || {}
 					this.recentFailed = d.recent_failed || []
 				} catch (e) {
-					this.errormsg = e.message
+					if (!this.gate.isCurrent(token)) return
+					this.errormsg = e?.message ?? String(e)
 					this.errored = true
 				} finally {
-					this.loading = false
+					if (this.gate.finish(token)) {
+						this.loading = false
+					}
 				}
 			},
 			fmtDate(value) {

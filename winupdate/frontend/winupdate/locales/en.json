@@ -29,6 +29,7 @@
     "failed_count": "Failed updates",
     "open_machine": "Open machine",
     "support_link": "Support",
+    "export_csv": "Export CSV",
     "filter_asset_id": "Asset ID filter",
     "filter_kb": "KB filter (e.g. KB5031354)",
     "all_statuses": "All statuses",
@@ -38,8 +39,8 @@
     "status_succeeded_with_errors": "Succeeded with errors",
     "status_aborted": "Aborted",
     "machine_section_title": "Windows Update",
+    "invalid_asset_id": "Asset ID must be a positive integer",
     "asset_name": "Machine",
     "no_data_for_machine": "This machine has not reported Windows Update data yet."
-  },
-  "category.Windows Update": "Windows Update"
+  }
 }

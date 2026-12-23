@@ -1,19 +1,45 @@
 // Widget for the core asset detail page: per-machine Windows Update state
 // and recent update history.
 //
-// The platform has no extension slot for whole tabs on the asset detail page,
-// so plugin.js injects a synthetic "Windows Update" category into the
-// categories/ response for the Detail page. Core then renders a real b-tab for
-// it. This component is mounted through the
-// inventory.asset.detail.afterAccountInfo slot and teleports its UI into that
-// tab pane. Vue and bootstrap-vue-next retain ownership of all tab DOM and
-// state. Data can render inline as a fallback; without a generated pane and
-// without data, nothing is rendered (non-Windows assets stay untouched).
+// plugin.js injects a synthetic, client-side-only category (id 9100,
+// internal name "WinUpd WIN") into the categories/ response the Detail page
+// fetches (lib/detailTab.js, axios interceptors). Core renders a real b-tab
+// for it. This component is mounted through the
+// inventory.asset.detail.afterAccountInfo slot and teleports its UI into
+// that tab's pane. Vue and bootstrap-vue-next retain ownership of all tab
+// DOM and state.
+//
+// Fail-closed identification (lib/assetTab.js): the initial lookup matches
+// the exact internal name within the asset's vertical tablist and requires
+// EXACTLY ONE match. On duplicates or ambiguity nothing is marked, no
+// hiding CSS class is added and no data is loaded - a real "Windows Update"
+// category is never claimed. Only after unique identification are the
+// button/pane marked (data-winupdate-tab/data-winupdate-pane="9100"), the
+// pane hidden via the winupdate-ext-pane class, and the visible label
+// replaced with the localized winupdate.machine_section_title. Later
+// lookups use the marker.
+//
+// Data loading is gated on BOTH the unique pane existing AND the interceptor
+// having injected the category for the current asset (Windows-only).
+// Non-Windows assets therefore make zero WinUpdate API calls, and nothing is
+// rendered without a pane (no bottom-of-page fallback content).
+import {
+	detailTabState,
+	injectionMatchesAsset,
+	onDetailTabEvent,
+	WINUPDATE_DETAIL_CATEGORY_NAME,
+} from "../lib/detailTab.js"
+import {
+	findMarkedTab,
+	findUniqueCategoryTab,
+	markCategoryTab,
+	replaceTabLabel,
+} from "../lib/assetTab.js"
+import { LatestRequestGate, requestWithRetry } from "../lib/request.js"
+
 export async function createComponent(api) {
 	const Alert = api.getComponent("Alert")
 	const Loader = api.getComponent("Loader")
-
-	const CATEGORY_NAME = "Windows Update"
 
 	return {
 		name: "WinupdAssetTab",
@@ -25,7 +51,11 @@ export async function createComponent(api) {
 		},
 
 		watch: {
-			assetId: { immediate: true, handler: "load" },
+			assetId: { immediate: true, handler: "onAssetChange" },
+			// re-apply the localized label after a locale switch
+			"$i18n.locale"() {
+				this.applyLabel()
+			},
 		},
 
 		data() {
@@ -35,83 +65,187 @@ export async function createComponent(api) {
 				errormsg: null,
 				state: null,
 				items: [],
-				// DOM element of the core-generated tab pane. Null until found;
-				// Teleport is then disabled and only data-bearing UI falls back inline.
+				// DOM elements of the core-generated tab button/pane. Null
+				// until fail-closed identification succeeded; without a pane
+				// nothing is rendered anywhere.
 				paneEl: null,
-				locateTimer: null,
-				locateTries: 0,
+				buttonEl: null,
+				// asset id (string) for which a load was already attempted
+				loadedAssetId: null,
+				// last label we applied to the tab button (locale changes)
+				appliedLabel: null,
+				// false until mounted: the immediate assetId watcher fires
+				// before created()/mounted() and must not touch the DOM or
+				// start requests
+				active: false,
 			}
 		},
 
+		created() {
+			// non-reactive: abort/generation protection for overlapping loads
+			this.gate = new LatestRequestGate()
+			// non-reactive: DOM observer and interceptor-event subscription
+			this.observer = null
+			this.unsubscribeDetail = null
+		},
+
 		mounted() {
+			this.active = true
+			// The interceptor notifies when the category injection state
+			// changes; this closes the gap where the DOM does not mutate
+			// after an injection. No polling anywhere.
+			this.unsubscribeDetail = onDetailTabEvent(() => this.locateTab())
+			this.startObserving()
 			this.locateTab()
 		},
 
 		beforeUnmount() {
-			if (this.locateTimer) {
-				clearTimeout(this.locateTimer)
-				this.locateTimer = null
-			}
+			this.active = false
+			this.unsubscribeDetail?.()
+			this.unsubscribeDetail = null
+			this.stopObserving()
+			this.gate.cancel()
 		},
 
 		methods: {
-			categoryTitle() {
-				try {
-					if (this.$te("category." + CATEGORY_NAME)) {
-						return this.$t("category." + CATEGORY_NAME)
-					}
-				} catch (e) {
-					/* fall through */
-				}
-				return CATEGORY_NAME
+			onAssetChange() {
+				// Re-arm identification for the new asset. Data loads only
+				// after the unique pane exists AND the interceptor injected
+				// the category for THIS asset.
+				this.gate?.cancel()
+				this.state = null
+				this.items = []
+				this.loadedAssetId = null
+				this.loading = false
+				this.errored = false
+				this.errormsg = null
+				this.paneEl = null
+				this.buttonEl = null
+				if (!this.active) return
+				this.startObserving()
+				this.locateTab()
 			},
 
-			locateTab() {
-				if (this.paneEl || this.locateTries >= 20) return
-				try {
-					const title = this.categoryTitle()
-					const links = document.querySelectorAll(".nav-pills .nav-link")
-					for (const link of links) {
-						if ((link.textContent || "").trim() !== title) continue
-						const pane = document.getElementById(
-							link.getAttribute("aria-controls") || ""
-						)
-						if (pane) {
-							pane.classList.add("winupdate-ext-pane")
-							this.paneEl = pane
-						}
-						break
-					}
-				} catch (e) {
-					/* keep inline fallback */
+			startObserving() {
+				this.stopObserving()
+				if (!this.active) return
+				if (typeof MutationObserver === "undefined") return
+				if (typeof document === "undefined") return
+				const target = document.getElementById("detail") || document.body
+				if (!target) return
+				this.observer = new MutationObserver(() => this.locateTab())
+				this.observer.observe(target, { childList: true, subtree: true })
+			},
+
+			stopObserving() {
+				this.observer?.disconnect()
+				this.observer = null
+			},
+
+			// `root` defaults to the document; injectable for tests.
+			locateTab(root = typeof document !== "undefined" ? document : null) {
+				if (!this.active) return
+				if (!root) return
+				// Fail-closed gate, checked BEFORE the fast path, marker
+				// lookup, marking and Teleport: only ever touch the tab when
+				// the interceptor injected the synthetic category for the
+				// CURRENT asset. Otherwise a real "WinUpd WIN" category or a
+				// stale marked pane from a previous asset could be hidden on
+				// non-Windows assets or during navigation.
+				if (!injectionMatchesAsset(detailTabState, this.assetId)) {
+					this.paneEl = null
+					this.buttonEl = null
+					return
 				}
-				if (!this.paneEl) {
-					// The detail page may still be loading its categories.
-					this.locateTries++
-					this.locateTimer = setTimeout(() => this.locateTab(), 500)
+				// fast path: already identified and still connected
+				if (this.paneEl?.isConnected && this.buttonEl?.isConnected) {
+					this.maybeLoad()
+					return
 				}
+				this.paneEl = null
+				this.buttonEl = null
+				// later lookups use the marker; the initial lookup is the
+				// fail-closed unique-name identification
+				let found = findMarkedTab(root)
+				if (!found) {
+					const unique = findUniqueCategoryTab(
+						root,
+						WINUPDATE_DETAIL_CATEGORY_NAME
+					)
+					if (!unique) return // fail closed: no marker, no class, no load
+					found = markCategoryTab(unique.button, unique.pane)
+				}
+				this.buttonEl = found.button
+				this.paneEl = found.pane
+				this.applyLabel()
+				this.maybeLoad()
+			},
+
+			applyLabel() {
+				const button = this.buttonEl
+				if (!button?.isConnected) return
+				const label = this.$t("winupdate.machine_section_title")
+				if (
+					replaceTabLabel(
+						button,
+						label,
+						WINUPDATE_DETAIL_CATEGORY_NAME,
+						this.appliedLabel
+					)
+				) {
+					this.appliedLabel = label
+				}
+			},
+
+			// Load only when the unique pane exists for the current asset and
+			// the interceptor injected the category for this asset (Windows
+			// only). Non-Windows assets never reach this point.
+			maybeLoad() {
+				const assetId = this.assetId
+				if (!assetId) return
+				if (!this.paneEl?.isConnected) return
+				if (!injectionMatchesAsset(detailTabState, assetId)) return
+				if (this.loadedAssetId === String(assetId)) return
+				this.load()
 			},
 
 			async load() {
-				if (!this.assetId) return
+				const assetId = this.assetId
+				if (!assetId) return
+				this.loadedAssetId = String(assetId)
+				const token = this.gate.begin()
 				this.loading = true
 				this.errored = false
+				this.errormsg = null
+				this.state = null
+				this.items = []
 				try {
-					const res = await api.http.get("winupdate/machines/", {
-						params: { asset: this.assetId },
+					const res = await requestWithRetry(api.http, "winupdate/machines/", {
+						params: { asset: assetId },
+						signal: token.signal,
 					})
+					if (!this.gate.isCurrent(token)) return
 					this.state = (res?.data?.results ?? res?.data ?? [])[0] ?? null
-					this.items = []
 					if (!this.state) return
-					const res2 = await api.http.get("winupdate/items/", {
-						params: { asset: this.assetId, limit: 15 },
+					const res2 = await requestWithRetry(api.http, "winupdate/items/", {
+						params: { asset: assetId, limit: 15 },
+						signal: token.signal,
 					})
+					if (!this.gate.isCurrent(token)) return
 					this.items = res2?.data?.results ?? res2?.data ?? []
 				} catch (e) {
-					this.errormsg = e.message
+					if (!this.gate.isCurrent(token)) return
+					this.errormsg = e?.message ?? String(e)
 					this.errored = true
 				} finally {
-					this.loading = false
+					if (this.gate.finish(token)) {
+						this.loading = false
+						// The observer has done its job for this asset on every
+						// terminal outcome of the current request: success, no
+						// data, or error. Stale (superseded) requests must not
+						// disconnect it - a newer request owns the lifecycle.
+						this.stopObserving()
+					}
 				}
 			},
 
@@ -124,7 +258,7 @@ export async function createComponent(api) {
 
 		template: `
 			<Teleport :to="paneEl" :disabled="!paneEl">
-				<div v-if="paneEl || state" class="winupdate-asset-tab winupdate-ext-mount">
+				<div v-if="paneEl" class="winupdate-asset-tab winupdate-ext-mount">
 					<div v-if="loading" class="ocs-loader"><Loader /></div>
 					<Alert v-else-if="errored" variant="danger" :message="errormsg" />
 					<Alert

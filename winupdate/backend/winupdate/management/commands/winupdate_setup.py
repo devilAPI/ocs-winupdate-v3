@@ -11,10 +11,15 @@ file-based collectors). Base64-embedding sidesteps every quoting problem
 import logging
 from pathlib import Path
 
-from django.core.management.base import BaseCommand
+from automation.scheduler.models import Scheduler
+from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
+from django.utils.module_loading import import_string
 from inventory.field.models import Field
 from inventory.section.models import Section
 from inventory.template.models import Template
+
+from ...worker import SCHEDULER_DESCRIPTION, SCHEDULER_NAME, WinupdateIngest
 
 logger = logging.getLogger("extensions.winupdate")
 
@@ -39,6 +44,10 @@ FIELD_SPECS = [
     ("PENDING_REBOOT", "PENDING_REBOOT", 12),
     ("SERVICE_STATE", "SERVICE_STATE", 13),
     ("ERROR", "ERROR", 14),
+    # shared collector/report contract: report + event identity triple
+    ("REPORT_ID", "REPORT_ID", 15),
+    ("REPORT_ROWS", "REPORT_ROWS", 16),
+    ("EVENT_ID", "EVENT_ID", 17),
 ]
 
 
@@ -61,28 +70,19 @@ class Command(BaseCommand):
         "with the inline PowerShell collector."
     )
 
+    @transaction.atomic
     def handle(self, *args, **options):
         target = collector_target()
-        templates = list(Template.objects.filter(os__in=OS_KEYS))
+        templates = list(
+            Template.objects.select_for_update().filter(os__in=OS_KEYS).order_by("id")
+        )
         if not templates:
-            self.stdout.write(
-                self.style.WARNING(
-                    f"no template with os in {OS_KEYS} found - skip section "
-                    f"'{SECTION_NAME}'. Install the core default templates first."
-                )
+            raise CommandError(
+                f"no template with os in {OS_KEYS} found; cannot provision "
+                f"'{SECTION_NAME}'"
             )
-            return
         for template in templates:
-            # heal sections of this name attached outside the WIN family
-            for stale in Section.objects.filter(name=SECTION_NAME).exclude(
-                template__os__in=OS_KEYS
-            ):
-                self.stdout.write(
-                    f"removing misplaced section '{stale.name}' from template "
-                    f"'{stale.template.name}' (os={stale.template.os})"
-                )
-                stale.delete()
-            section = Section.objects.filter(
+            section = Section.objects.select_for_update().filter(
                 name=SECTION_NAME, template=template
             ).first()
             created = section is None
@@ -94,8 +94,10 @@ class Command(BaseCommand):
                     retrieval_output="JSON",
                     target=target,
                     is_active=True,
+                    options=None,
                 )
             else:
+                section.options = None
                 section.retrieval_method = "PW"
                 section.retrieval_output = "JSON"
                 section.target = target
@@ -107,7 +109,45 @@ class Command(BaseCommand):
                 f"'{SECTION_NAME}' on '{template.name}' (os={template.os})"
             )
             self._ensure_fields(section)
+        self._ensure_scheduler()
         self.stdout.write(self.style.SUCCESS("winupdate setup done."))
+
+    def _ensure_scheduler(self):
+        """Create the hourly winupdateIngest Scheduler row (idempotent) and
+        verify the runtime task registration resolves through core's import
+        path. last_execution is deliberately NOT in defaults: re-running
+        setup must not reset the schedule/backoff state of an existing row.
+        A verification failure raises CommandError, which rolls back the
+        whole (atomic) setup - section, fields and scheduler row alike.
+        """
+        _, created = Scheduler.objects.update_or_create(
+            name=SCHEDULER_NAME,
+            defaults={
+                "description": SCHEDULER_DESCRIPTION,
+                "active": True,
+                "recurrence": "hourly",
+                "hour": None,
+                "day_of_week": None,
+                "day_of_month": None,
+                "is_protected": False,
+            },
+        )
+        try:
+            task_class = import_string(f"automation.tasks.{SCHEDULER_NAME}")
+        except ImportError as exc:
+            raise CommandError(
+                f"automation task '{SCHEDULER_NAME}' does not resolve through "
+                f"core's import path: {exc}"
+            )
+        if task_class is not WinupdateIngest:
+            raise CommandError(
+                f"automation task '{SCHEDULER_NAME}' resolved to "
+                f"{task_class!r}, expected the runtime-registered WinupdateIngest"
+            )
+        self.stdout.write(
+            f"{'created' if created else 'updated'} scheduler row "
+            f"'{SCHEDULER_NAME}' (hourly, task import verified)"
+        )
 
     def _ensure_fields(self, section):
         for name, retrieval_value, order in FIELD_SPECS:
@@ -115,6 +155,9 @@ class Command(BaseCommand):
                 section=section,
                 name=name,
                 defaults={
+                    "override_target": False,
+                    "new_target": None,
+                    "options": None,
                     "retrieval_value": retrieval_value,
                     "retrieval_method": None,
                     "retrieval_output": None,
@@ -124,9 +167,3 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"{'created' if created else 'updated'} section field '{name}'"
             )
-        valid_names = {name for name, _, _ in FIELD_SPECS}
-        for stale in Field.objects.filter(section=section).exclude(
-            name__in=valid_names
-        ):
-            stale.delete()
-            self.stdout.write(f"removed stale section field '{stale.name}'")

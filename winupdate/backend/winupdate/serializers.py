@@ -23,6 +23,8 @@ class WinupdStateSerializer(serializers.ModelSerializer):
             "failed_count",
             "last_scan",
             "last_error",
+            "last_report_id",
+            "inventory_last_update",
         ]
 
 
@@ -46,4 +48,7 @@ class WinupdItemSerializer(serializers.ModelSerializer):
             "source",
             "first_seen",
             "last_seen",
+            "event_id",
+            "report_id",
+            "present",
         ]

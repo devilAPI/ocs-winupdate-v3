@@ -1,55 +1,70 @@
 """Security regression tests: per-asset authorization (AssetScopeMixin),
-URL scheme filtering, description cap."""
+URL scheme filtering, description cap, ingest endpoint hardening.
+
+The old vacuous lazy-sweep test was removed: GET endpoints never ingest at
+all now, which is asserted directly in test_scaling.test_get_endpoints_never_ingest.
+"""
 
 import pytest
-from django.contrib.auth.models import Group, User
-from rest_framework.test import APIRequestFactory
+from django.contrib.auth.models import Group, Permission, User
+from django.core.cache import cache
+from django.core.management import call_command
+from rest_framework.test import APIRequestFactory, force_authenticate
 
+from asset.inventory_base.models import InventoryBase
 from extensions.winupdate.ingestion import ingest_asset
 from extensions.winupdate.models import WinupdItem, WinupdState
-from extensions.winupdate.views import WinupdItemViewSet
+from extensions.winupdate.tests.report_factory import make_report, make_row, store_report
+from extensions.winupdate.views import (
+    WinupdIngestView,
+    WinupdItemViewSet,
+    WinupdStateViewSet,
+)
 
 
 @pytest.fixture
-def assets(db):
-    from asset.inventory_base.models import InventoryBase
+def win_template(db):
+    from inventory.template.models import Template
 
-    a1 = InventoryBase.objects.create(name="IN-001", uuid="uuid-in-001")
-    a2 = InventoryBase.objects.create(name="OUT-001", uuid="uuid-out-001")
+    template = Template.objects.create(name="Windows", os="WIN")
+    call_command("winupdate_setup", verbosity=0)
+    return template
+
+
+@pytest.fixture
+def assets(win_template):
+    a1 = InventoryBase.objects.create(
+        name="IN-001",
+        uuid="uuid-in-001",
+        osname="Microsoft Windows 11 Pro",
+        template=win_template,
+    )
+    a2 = InventoryBase.objects.create(
+        name="OUT-001",
+        uuid="uuid-out-001",
+        osname="Microsoft Windows 11 Pro",
+        template=win_template,
+    )
     return [a1, a2]
 
 
 @pytest.fixture
 def ingested(assets):
-    def _row(kb, url="https://support.microsoft.com/x", desc="d"):
-        return {
-            "kb": kb,
-            "title": f"Update {kb}",
-            "date": "2023-10-12T18:04:12",
-            "operation": "Installation",
-            "status": "Succeeded",
-            "result_code": "2",
-            "support_url": url,
-            "description": desc,
-            "source": "history",
-            "last_search": "2023-12-23T10:00:00",
-            "last_install": "2023-10-12T18:05:00",
-            "pending_reboot": "False",
-            "service_state": "Running",
-            "error": "",
-        }
-
+    """Both assets report a complete valid report (stored + ingested)."""
     for asset in assets:
-        ingest_asset(
-            asset,
-            rows=[
-                _row("KB0000001"),
-                _row("KB0000002", url="javascript:alert(1)"),
-                _row("KB0000003", url="https://go.microsoft.com/fwlink/?LinkId=1"),
-                _row("KB0000004", desc="x" * 20000),
-            ],
+        rows, _ = make_report(
+            [
+                make_row(kb="KB0000001"),
+                make_row(kb="KB0000002", support_url="javascript:alert(1)"),
+                make_row(
+                    kb="KB0000003", support_url="https://go.microsoft.com/fwlink/?LinkId=1"
+                ),
+                make_row(kb="KB0000004", description="x" * 9999),
+            ]
         )
-    return _row
+        store_report(asset, rows)
+        ingest_asset(asset)
+    return assets
 
 
 # ---- ingestion hardening -------------------------------------------------
@@ -65,9 +80,23 @@ def test_http_support_urls_survive(ingested, assets):
     assert item.support_url.startswith("https://")
 
 
-def test_description_is_capped(ingested, assets):
+def test_long_description_within_cap_is_stored(ingested, assets):
     item = WinupdItem.objects.get(asset=assets[0], kb="KB0000004")
-    assert len(item.description) == 10000
+    assert len(item.description) == 9999
+
+
+def test_overlong_description_is_rejected_not_truncated(assets):
+    """B4: values above their cap fail the whole report (fail closed)
+    instead of being silently sliced into storage."""
+    import pytest as _pytest
+
+    from extensions.winupdate.ingestion import ReportError
+
+    asset = assets[0]
+    rows, _ = make_report([make_row(kb="KB0000005", description="x" * 20000)])
+    with _pytest.raises(ReportError):
+        ingest_asset(asset, rows=rows)
+    assert not WinupdItem.objects.filter(asset=asset, kb="KB0000005").exists()
 
 
 # ---- per-asset authorization ---------------------------------------------
@@ -77,36 +106,24 @@ def test_description_is_capped(ingested, assets):
 def scoped_user(assets, db):
     """A non-superuser who may only see assets[0] (via group asset scope)."""
     from asset.asset_group.models import AssetGroup
-    from asset.inventory_base.models import InventoryBase
     from group.models import GroupAssetScope
 
     user = User.objects.create_user("scopeduser", password="pw")
     group = Group.objects.create(name="winupd-scope-test")
     user.groups.add(group)
-    visible_group = AssetGroup.objects.create(
-        name="winupd-visible", user=user
-    )
+    visible_group = AssetGroup.objects.create(name="winupd-visible", user=user)
     visible_group.assets.set([InventoryBase.objects.get(id=assets[0].id)])
-    GroupAssetScope.objects.create(group=group).asset_groups.set(
-        [visible_group]
-    )
-    # the extension's view permissions, but NOT view_all_assets
-    from django.contrib.auth.models import Permission
-
+    GroupAssetScope.objects.create(group=group).asset_groups.set([visible_group])
     for codename in ("view_winupdstate", "view_winupditem"):
-        user.user_permissions.add(
-            Permission.objects.get(codename=codename)
-        )
+        user.user_permissions.add(Permission.objects.get(codename=codename))
     return user
 
 
-def _list_items(user):
-    request = APIRequestFactory().get("/winupdate/items/")
-    force = pytest.importorskip("rest_framework.test").force_authenticate
-    force(request, user=user)
+def _list_items(user, url="/winupdate/items/"):
+    request = APIRequestFactory().get(url)
+    force_authenticate(request, user=user)
     view = WinupdItemViewSet.as_view({"get": "list"})
     response = view(request)
-    # paginated dict or plain list depending on test settings
     data = getattr(response, "data", None)
     results = data["results"] if isinstance(data, dict) else data
     return response, results
@@ -117,117 +134,127 @@ def test_scoped_user_sees_only_visible_machines(ingested, assets, scoped_user):
     assert response.status_code == 200
     asset_ids = {r["asset"] for r in results}
     assert asset_ids == {assets[0].id}
-    # every row belongs to the visible machine only
     assert all(r["asset_name"] == "IN-001" for r in results)
 
 
 def test_scoped_user_cannot_filter_into_hidden_machines(ingested, assets, scoped_user):
-    request = APIRequestFactory().get(f"/winupdate/items/?asset={assets[1].id}")
-    force = pytest.importorskip("rest_framework.test").force_authenticate
-    force(request, user=scoped_user)
-    view = WinupdItemViewSet.as_view({"get": "list"})
-    response = view(request)
+    response, results = _list_items(
+        scoped_user, f"/winupdate/items/?asset={assets[1].id}"
+    )
     assert response.status_code == 200
-    data = getattr(response, "data", None)
-    results = data["results"] if isinstance(data, dict) else data
     assert results == []
 
 
-def test_superuser_sees_all(ingested, assets, scoped_user):
+def test_superuser_sees_all(ingested, assets):
     admin = User.objects.create_superuser("winupdadmin", "a@a.a", "pw")
     response, results = _list_items(admin)
-    assert {r["asset"] for r in results} == {
-        assets[0].id,
-        assets[1].id,
-    }
+    assert {r["asset"] for r in results} == {assets[0].id, assets[1].id}
 
 
-# ---- round 2 fixes --------------------------------------------------------
+def test_items_list_hides_tombstones(ingested, assets):
+    """Events missing from the last complete report disappear from APIs."""
+    asset = assets[0]
+    rows, _ = make_report([make_row(kb="KB0000001")])
+    store_report(asset, rows)
+    ingest_asset(asset)
+
+    admin = User.objects.create_superuser("tombadmin", "t@a.a", "pw")
+    response, results = _list_items(admin, f"/winupdate/items/?asset={asset.id}")
+    assert response.status_code == 200
+    kbs = {r["kb"] for r in results}
+    assert kbs == {"KB0000001"}
+    # the tombstone still exists in the DB but is not served
+    assert WinupdItem.objects.filter(asset=asset, present=False).count() == 3
+
+
+# ---- ingest endpoint --------------------------------------------------------
 
 
 @pytest.fixture
 def scoped_user_with_add(assets, db):
     """Scoped user holding view + add permissions on the extension."""
     from asset.asset_group.models import AssetGroup
-    from asset.inventory_base.models import InventoryBase
-    from django.contrib.auth.models import Permission
     from group.models import GroupAssetScope
 
     user = User.objects.create_user("scopedadder", password="pw")
     group = Group.objects.create(name="winupd-scope-add-test")
     user.groups.add(group)
-    visible_group = AssetGroup.objects.create(
-        name="winupd-visible-add", user=user
-    )
+    visible_group = AssetGroup.objects.create(name="winupd-visible-add", user=user)
     visible_group.assets.set([InventoryBase.objects.get(id=assets[0].id)])
-    GroupAssetScope.objects.create(group=group).asset_groups.set(
-        [visible_group]
-    )
+    GroupAssetScope.objects.create(group=group).asset_groups.set([visible_group])
     for codename in (
         "view_winupdstate",
         "view_winupditem",
         "add_winupdstate",
         "add_winupditem",
+        "change_winupdstate",
+        "change_winupditem",
+        "delete_winupditem",
     ):
         user.user_permissions.add(Permission.objects.get(codename=codename))
     return user
 
 
+def _post_ingest(user, asset_id):
+    request = APIRequestFactory().post("/winupdate/ingest/", {"asset": asset_id})
+    force_authenticate(request, user=user)
+    return WinupdIngestView.as_view()(request)
+
+
 def test_ingest_endpoint_is_asset_scoped(ingested, assets, scoped_user_with_add):
     """A scoped user cannot force-ingest (or read state of) a hidden machine;
     the 404 is identical to a nonexistent machine - no existence oracle."""
-    from extensions.winupdate.views import WinupdIngestView
-
-    factory = APIRequestFactory()
-
-    def _post(user, asset_id):
-        request = factory.post("/winupdate/ingest/", {"asset": asset_id})
-        pytest.importorskip("rest_framework.test").force_authenticate(
-            request, user=user
-        )
-        return WinupdIngestView.as_view()(request)
-
-    # hidden machine -> 404, same shape as a nonexistent one
-    r_hidden = _post(scoped_user_with_add, assets[1].id)
-    r_missing = _post(scoped_user_with_add, 999999)
+    cache.clear()
+    r_hidden = _post_ingest(scoped_user_with_add, assets[1].id)
+    r_missing = _post_ingest(scoped_user_with_add, 999999)
     assert r_hidden.status_code == 404
     assert r_missing.status_code == 404
     assert r_hidden.data == r_missing.data
-    # visible machine -> allowed
-    r_ok = _post(scoped_user_with_add, assets[0].id)
+    # visible machine -> allowed (identical report re-read is a no-op)
+    r_ok = _post_ingest(scoped_user_with_add, assets[0].id)
     assert r_ok.status_code == 200
     assert r_ok.data["asset"] == assets[0].id
 
 
-def test_lazy_sweep_is_scoped(ingested, assets, scoped_user_with_add):
-    """The machines-list lazy ingestion sweep only touches visible assets."""
-    from extensions.winupdate import views as wv
+def test_ingest_returns_409_for_invalid_report(assets, db):
+    """Expected report errors return 409 and preserve the last good snapshot."""
+    cache.clear()
+    admin = User.objects.create_superuser("ingest409", "i@a.a", "pw")
+    asset = assets[0]
+    # legacy-format section data: no REPORT_ID/REPORT_ROWS/EVENT_ID
+    store_report(asset, [make_row()])
 
-    called = []
+    response = _post_ingest(admin, asset.id)
+    assert response.status_code == 409
+    assert response.data["code"] == "invalid_report"
+    state = WinupdState.objects.get(asset=asset)
+    assert state.last_error
+    assert state.last_report_id == ""
+    assert WinupdItem.objects.filter(asset=asset).count() == 0
 
-    def spy(asset):
-        called.append(asset.id)
 
-    original = wv.ingest_if_stale
-    wv.ingest_if_stale = spy
-    try:
-        request = APIRequestFactory().get("/winupdate/machines/")
-        pytest.importorskip("rest_framework.test").force_authenticate(
-            request, user=scoped_user_with_add
-        )
-        view = wv.WinupdStateViewSet.as_view({"get": "list"})
-        response = view(request)
-        assert response.status_code == 200
-        # only the visible machine is ever ingested
-        assert set(called) <= {assets[0].id}
-    finally:
-        wv.ingest_if_stale = original
+def test_ingest_returns_409_for_error_report(ingested, assets, db):
+    """A collector ERROR report preserves the previous snapshot."""
+    cache.clear()
+    admin = User.objects.create_superuser("ingest409b", "j@a.a", "pw")
+    asset = assets[0]
+    before = WinupdItem.objects.get(asset=asset, kb="KB0000001")
+    rows, _ = make_report([make_row(kb="KB0000001")], error="history bound reached")
+    store_report(asset, rows)
+
+    response = _post_ingest(admin, asset.id)
+    assert response.status_code == 409
+    after = WinupdItem.objects.get(asset=asset, kb="KB0000001")
+    assert after.present is True
+    assert after.last_seen == before.last_seen  # snapshot untouched
+    state = WinupdState.objects.get(asset=asset)
+    assert "history bound" in state.last_error
+
+
+# ---- misc endpoint hardening -------------------------------------------------
 
 
 def _load_migration_0002():
-    # loads the migration module by file path because Python module names
-    # cannot start with a digit (import extensions.winupdate.migrations.0002...
-    # is a SyntaxError). If 0002 is ever renamed, update this path.
     import importlib.util
     from pathlib import Path
 
@@ -247,57 +274,98 @@ def test_migration_strips_stored_non_http_urls(db):
     never reports again; http(s) URLs survive."""
     from django.apps import apps as global_apps
 
-    from asset.inventory_base.models import InventoryBase
-    from extensions.winupdate.models import WinupdItem
-
     asset = InventoryBase.objects.create(name="OLD-001", uuid="uuid-old-001")
-    WinupdItem.objects.create(
-        asset=asset, kb="KB0000009", support_url="javascript:alert(1)"
-    )
-    WinupdItem.objects.create(
-        asset=asset, kb="KB0000010", support_url="https://good.example/x"
-    )
-    WinupdItem.objects.create(
-        asset=asset, kb="KB0000011", support_url="data:text/html,x"
-    )
+    WinupdItem.objects.create(asset=asset, kb="KB0000009", support_url="javascript:alert(1)")
+    WinupdItem.objects.create(asset=asset, kb="KB0000010", support_url="https://good.example/x")
+    WinupdItem.objects.create(asset=asset, kb="KB0000011", support_url="data:text/html,x")
 
     migration = _load_migration_0002()
     migration.strip_non_http_support_urls(global_apps, None)
 
-    assert (
-        WinupdItem.objects.get(asset=asset, kb="KB0000009").support_url == ""
-    )
+    assert WinupdItem.objects.get(asset=asset, kb="KB0000009").support_url == ""
     assert (
         WinupdItem.objects.get(asset=asset, kb="KB0000010").support_url
         == "https://good.example/x"
     )
-    assert (
-        WinupdItem.objects.get(asset=asset, kb="KB0000011").support_url == ""
-    )
+    assert WinupdItem.objects.get(asset=asset, kb="KB0000011").support_url == ""
 
 
-def test_malformed_asset_param_is_not_a_500(ingested, assets, scoped_user_with_add):
-    """?asset=<non-numeric> must not raise ValueError -> HTTP 500."""
+def test_malformed_asset_param_is_a_400(ingested, assets):
+    """?asset=<non-numeric> is rejected instead of ignored or raising 500."""
+    admin = User.objects.create_superuser("malformedadmin", "m@a.a", "pw")
     factory = APIRequestFactory()
 
-    def _get(user, url):
+    def _get(url):
         request = factory.get(url)
-        pytest.importorskip("rest_framework.test").force_authenticate(
-            request, user=user
-        )
-        from extensions.winupdate.views import (
-            WinupdItemViewSet,
-            WinupdStateViewSet,
-        )
-
+        force_authenticate(request, user=admin)
         if "/items/" in url:
             return WinupdItemViewSet.as_view({"get": "list"})(request)
         return WinupdStateViewSet.as_view({"get": "list"})(request)
 
-    admin = User.objects.create_superuser("malformedadmin", "a@a.a", "pw")
     for url in ("/winupdate/items/?asset=abc", "/winupdate/machines/?asset=abc"):
-        response = _get(admin, url)
-        assert response.status_code == 200, url
-    # numeric filter still works
-    response = _get(admin, f"/winupdate/items/?asset={assets[0].id}")
+        response = _get(url)
+        assert response.status_code == 400, url
+    response = _get(f"/winupdate/items/?asset={assets[0].id}")
     assert response.status_code == 200
+
+
+def test_asset_name_ordering_is_valid(ingested):
+    admin = User.objects.create_superuser("orderingadmin", "o@a.a", "pw")
+    factory = APIRequestFactory()
+    for view in (WinupdItemViewSet, WinupdStateViewSet):
+        for ordering in ("asset_name", "-asset_name"):
+            request = factory.get(f"/winupdate/?ordering={ordering}")
+            force_authenticate(request, user=admin)
+            response = view.as_view({"get": "list"})(request)
+            assert response.status_code == 200
+
+
+def test_invalid_ordering_falls_back_to_deterministic_default(ingested):
+    admin = User.objects.create_superuser("orderingadmin2", "p@a.a", "pw")
+    factory = APIRequestFactory()
+    request = factory.get("/winupdate/items/", {"ordering": "'; DROP TABLE--"})
+    force_authenticate(request, user=admin)
+    response = WinupdItemViewSet.as_view({"get": "list"})(request)
+    assert response.status_code == 200
+    results = response.data["results"]
+    # default ordering -date, kb, id applied (all dates equal here -> kb order)
+    kbs = [r["kb"] for r in results]
+    assert kbs == sorted(kbs)
+
+
+def test_dashboard_requires_item_permission(ingested):
+    from extensions.winupdate.views import WinupdDashboardView
+
+    user = User.objects.create_user("stateonly", password="pw")
+    user.user_permissions.add(Permission.objects.get(codename="view_winupdstate"))
+    request = APIRequestFactory().get("/winupdate/dashboard/")
+    force_authenticate(request, user=user)
+    response = WinupdDashboardView.as_view()(request)
+    assert response.status_code == 403
+
+
+def test_dashboard_counts_present_items_only(ingested, assets):
+    from extensions.winupdate.views import WinupdDashboardView
+
+    asset = assets[0]
+    WinupdItem.objects.filter(asset=asset, kb="KB0000002").update(present=False)
+    admin = User.objects.create_superuser("dashadmin", "d@a.a", "pw")
+    request = APIRequestFactory().get("/winupdate/dashboard/")
+    force_authenticate(request, user=admin)
+    response = WinupdDashboardView.as_view()(request)
+    assert response.status_code == 200
+    assert response.data["machine_count"] == 2
+    total = sum(response.data["status_counts"].values())
+    assert total == WinupdItem.objects.filter(present=True).count()
+
+
+def test_malformed_ingest_post_is_a_400(ingested):
+    cache.clear()
+    admin = User.objects.create_superuser("postvalidation", "v@a.a", "pw")
+    factory = APIRequestFactory()
+    payloads = ({"asset": "abc"}, {"asset": -1}, {}, {"asset": []}, ["bad"])
+    for payload in payloads:
+        request = factory.post("/winupdate/ingest/", payload, format="json")
+        force_authenticate(request, user=admin)
+        response = WinupdIngestView.as_view()(request)
+        assert response.status_code == 400, payload

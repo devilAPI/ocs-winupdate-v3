@@ -29,6 +29,7 @@
     "failed_count": "Mises à jour échouées",
     "open_machine": "Ouvrir la machine",
     "support_link": "Support",
+    "export_csv": "Exporter en CSV",
     "filter_asset_id": "Filtre ID d'actif",
     "filter_kb": "Filtre KB (ex. KB5031354)",
     "all_statuses": "Tous les statuts",
@@ -38,8 +39,8 @@
     "status_succeeded_with_errors": "Réussie avec erreurs",
     "status_aborted": "Interrompue",
     "machine_section_title": "Windows Update",
+    "invalid_asset_id": "L’ID d’actif doit être un entier positif",
     "asset_name": "Machine",
     "no_data_for_machine": "Cette machine n’a pas encore remonté de données Windows Update."
-  },
-  "category.Windows Update": "Windows Update"
+  }
 }

@@ -4,7 +4,9 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     WinupdDashboardView,
     WinupdIngestView,
+    WinupdItemsExportView,
     WinupdItemViewSet,
+    WinupdMachinesExportView,
     WinupdStateViewSet,
 )
 
@@ -17,5 +19,15 @@ urlpatterns = [
     # the router detail route would otherwise swallow them
     path("dashboard/", WinupdDashboardView.as_view(), name="winupdate-dashboard"),
     path("ingest/", WinupdIngestView.as_view(), name="winupdate-ingest"),
+    path(
+        "machines/export/",
+        WinupdMachinesExportView.as_view(),
+        name="winupdate-machines-export",
+    ),
+    path(
+        "items/export/",
+        WinupdItemsExportView.as_view(),
+        name="winupdate-items-export",
+    ),
     path("", include(router.urls)),
 ]

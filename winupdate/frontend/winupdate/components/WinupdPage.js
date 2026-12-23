@@ -1,7 +1,23 @@
 // Windows Update page: dashboard, machines, update history tabs.
+//
+// Per-tab permissions (lib/tabPermissions.js): each tab requires its own
+// backend permissions - dashboard needs state+item, machines needs state,
+// history needs item. Unauthorized tabs are filtered out and the first
+// authorized tab is activated (a requested ?tab= is honored when
+// authorized). The hotfix permission gate is preserved: the localStorage
+// cache fast path requires every permission; on any cache miss the page
+// re-checks against the authoritative myaccount endpoint and refreshes the
+// cache. Backend permissions remain authoritative.
+import {
+	WINUPDATE_ALL_PERMISSIONS,
+	chooseActiveTab,
+	filterAuthorizedTabs,
+} from "../lib/tabPermissions.js"
+
 export async function createComponent(api) {
 	const PageHeader = api.getComponent("PageHeader")
 	const Alert = api.getComponent("Alert")
+	const Loader = api.getComponent("Loader")
 
 	const DashboardMod = await api.importModule("/extensions/winupdate/components/WinupdDashboard.js")
 	const WinupdDashboard = await DashboardMod.createComponent(api)
@@ -19,61 +35,92 @@ export async function createComponent(api) {
 	return {
 		name: "WinupdPage",
 
-		components: { PageHeader, Alert, WinupdDashboard, WinupdMachines, WinupdHistory },
+		components: { PageHeader, Alert, Loader, WinupdDashboard, WinupdMachines, WinupdHistory },
 
 		data() {
 			return {
-				activeTab: "dashboard",
+				activeTab: null,
+				// ?tab= requested via the route; honored once permissions are
+				// known and only when authorized
+				requestedTab: null,
+				visibleTabs: [],
+				permissionsLoading: true,
+				canView: false,
 				errored: false,
 				errormsg: null,
 			}
 		},
 
-		computed: {
-			tabs() {
-				return TABS
-			},
-			tabKeys() {
-				return TABS.map((t) => t.key)
-			},
-		},
-
 		created() {
 			const wanted = this.$route.query.tab
-			if (wanted && this.tabKeys.includes(wanted)) this.activeTab = wanted
+			if (wanted && TABS.some((t) => t.key === wanted)) this.requestedTab = wanted
 			this.checkPermissions()
 		},
 
 		methods: {
-			// The permission gate must not rely solely on the localStorage
-			// cache: it is only refreshed by the core at login / app boot.
-			// On a cache miss, re-check against the authoritative myaccount
-			// endpoint and refresh the cache.
+			// Applies a granted permission set: filters the tabs, picks the
+			// active one, and sets the page-level error when nothing is
+			// authorized.
+			applyPermissions(granted) {
+				this.visibleTabs = filterAuthorizedTabs(TABS, granted)
+				const active = chooseActiveTab(this.visibleTabs, this.requestedTab)
+				if (!active) {
+					this.canView = false
+					this.errormsg = this.$t("message.dont_have_right_to_see")
+					this.errored = true
+					return
+				}
+				this.canView = true
+				this.errored = false
+				this.errormsg = null
+				this.activeTab = active
+			},
+
+			// Do not mount data-loading children until the permission gate has
+			// completed. Backend permissions remain authoritative.
 			async checkPermissions() {
-				if (api.hasPermissions(["winupdate_view_winupdstate"])) return
+				// Fast path: the cache grants every permission, so every tab is
+				// authorized and no authoritative recheck is needed.
+				if (api.hasPermissions(WINUPDATE_ALL_PERMISSIONS)) {
+					this.applyPermissions(new Set(WINUPDATE_ALL_PERMISSIONS))
+					this.permissionsLoading = false
+					return
+				}
+				// Cache miss on at least one permission: re-check against the
+				// authoritative myaccount endpoint and refresh the cache.
 				try {
 					const account = await api.http.get("myaccount/")
-					const perms = account?.data?.full_permissions || []
-					if (perms.includes("winupdate_view_winupdstate")) {
-						localStorage.setItem("permissions", perms.join(","))
-						return
+					const perms = new Set(account?.data?.full_permissions || [])
+					if (typeof localStorage !== "undefined") {
+						try {
+							localStorage.setItem("permissions", [...perms].join(","))
+						} catch (e) {
+							/* storage unavailable: ignore */
+						}
 					}
+					this.applyPermissions(perms)
 				} catch (e) {
-					// fall through to the permission error
+					this.canView = false
+					this.errormsg =
+						e?.response?.status === 403
+							? this.$t("message.dont_have_right_to_see")
+							: e.message
+					this.errored = true
+				} finally {
+					this.permissionsLoading = false
 				}
-				this.errormsg = this.$t("message.dont_have_right_to_see")
-				this.errored = true
 			},
 		},
 
 		template: `
 			<div class="page-body winupdate-page">
 				<PageHeader :page-title="$t('winupdate.page_title')" />
-				<Alert v-if="errored" variant="danger" :message="errormsg" />
-				<div v-else>
+				<Loader v-if="permissionsLoading" />
+				<Alert v-else-if="errored" variant="danger" :message="errormsg" />
+				<div v-else-if="canView">
 					<p class="text-muted">{{ $t('winupdate.page_subtitle') }}</p>
 					<ul class="nav nav-tabs mb-3">
-						<li v-for="tab in tabs" :key="tab.key" class="nav-item">
+						<li v-for="tab in visibleTabs" :key="tab.key" class="nav-item">
 							<a
 								class="nav-link"
 								:class="{ active: activeTab === tab.key }"
@@ -85,8 +132,8 @@ export async function createComponent(api) {
 						</li>
 					</ul>
 					<WinupdDashboard v-if="activeTab === 'dashboard'" />
-					<WinupdMachines v-if="activeTab === 'machines'" />
-					<WinupdHistory v-if="activeTab === 'history'" />
+					<WinupdMachines v-else-if="activeTab === 'machines'" />
+					<WinupdHistory v-else-if="activeTab === 'history'" />
 				</div>
 			</div>
 		`,

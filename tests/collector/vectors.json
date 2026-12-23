@@ -1,0 +1,205 @@
+{
+ "event_vectors": [
+  {
+   "row": {
+    "source": "history",
+    "kb": "KB5034122",
+    "date": "2024-01-10T10:00:00.000Z",
+    "operation": "Installation",
+    "title": "2024-01 Cumulative Update for Windows 11 (KB5034122)"
+   },
+   "base": "aGlzdG9yeQ==.S0I1MDM0MTIy.MjAyNC0wMS0xMFQxMDowMDowMC4wMDBa.SW5zdGFsbGF0aW9u.MjAyNC0wMSBDdW11bGF0aXZlIFVwZGF0ZSBmb3IgV2luZG93cyAxMSAoS0I1MDM0MTIyKQ==",
+   "ids": [
+    "00cd9e3c7c22f29ba7e594bca81630157a4f3993c56fbc492eb504aa6dbf1902",
+    "3a8c3a963d6b6a783b273174c8ac30b8e0e6da2f07378092c61ac8fe83e9e620",
+    "710d474106e8258a7f05bde59866c7029dce33cffd30f3b72ed9a42e9d6f23d9"
+   ]
+  },
+  {
+   "row": {
+    "source": "history",
+    "kb": "KB2267602",
+    "date": "2024-01-10T09:00:00.000Z",
+    "operation": "Installation",
+    "title": "Definitionsupdate für Windows Defender Antivirus (KB2267602)"
+   },
+   "base": "aGlzdG9yeQ==.S0IyMjY3NjAy.MjAyNC0wMS0xMFQwOTowMDowMC4wMDBa.SW5zdGFsbGF0aW9u.RGVmaW5pdGlvbnN1cGRhdGUgZsO8ciBXaW5kb3dzIERlZmVuZGVyIEFudGl2aXJ1cyAoS0IyMjY3NjAyKQ==",
+   "ids": [
+    "9c29679ad89209777c32b04513eba47fbab09af4672d6edba0bbb6182f9478dc",
+    "3b6cedb530889fb627aa63729bf73cfec238cc06289534d7294b01ba8715ea77",
+    "f2098ea5a92f266f2088f6156cc8df83deb7812e82a569ba1ffb8c3bf941f299"
+   ]
+  },
+  {
+   "row": {
+    "source": "history",
+    "kb": "",
+    "date": "",
+    "operation": "Other",
+    "title": "Update 😀 emoji surrogate pair"
+   },
+   "base": "aGlzdG9yeQ==...T3RoZXI=.VXBkYXRlIPCfmIAgZW1vamkgc3Vycm9nYXRlIHBhaXI=",
+   "ids": [
+    "63567857958f7f0b8cc11fe476c2d820ca71be9a4fc0a7a6b73168145020858a",
+    "b85a53a35b90c4b9fae75e390fc2dd773031fe3b1ece83a65a6294c0ab30a1a5",
+    "e925e9477d9eb2c1f067c52a11ff66535afc3501477cb81d40fcd5df520401d2"
+   ]
+  },
+  {
+   "row": {
+    "source": "hotfix",
+    "kb": null,
+    "date": null,
+    "operation": null,
+    "title": null
+   },
+   "base": "aG90Zml4....",
+   "ids": [
+    "29951bda28c3ceee2e845cb1e469f0e54655da223a71d70d76f5052de28aebfd",
+    "43a8c068e09c9fbc36e965b00f6b8b7fb8f1b5d666b00da37a153b558336097e",
+    "720b7b9b9ad0237eb65c6d82f224b430c2c5b7c85118fde994e755a0aa03183f"
+   ]
+  },
+  {
+   "row": {
+    "source": "none",
+    "kb": "",
+    "date": "",
+    "operation": "",
+    "title": ""
+   },
+   "base": "bm9uZQ==....",
+   "ids": [
+    "6dac67a5758df87ee998b03c8f25074515ebe36a5fb68b605be1ec0013c32d76",
+    "5f0be9c5972fa67c9ce6466b627dfa225178cabbda5d67000e1f48c38c97b33e",
+    "038475f463687497d4906f86d6b5aee05152e7beca1df62538ceb52cd0a8dbd6"
+   ]
+  },
+  {
+   "row": {
+    "source": "history",
+    "kb": "KB1",
+    "date": "d",
+    "operation": "o",
+    "title": "quote\" and\nnewline and back\\slash"
+   },
+   "base": "aGlzdG9yeQ==.S0Ix.ZA==.bw==.cXVvdGUiIGFuZApuZXdsaW5lIGFuZCBiYWNrXHNsYXNo",
+   "ids": [
+    "e6f85e423833b10aea6f2bd32e096b217fde51035ade7345952612f60255d6e8",
+    "df5d8c44b930f103ac52bf18e95f66cf58f70662b169b54b99f80976c3a95997",
+    "768985dfb253a34b6b97f26821251829a553707dcd4d02cfcfcf0a651224e92c"
+   ]
+  },
+  {
+   "row": {
+    "source": "history",
+    "kb": "KB1",
+    "date": "d",
+    "operation": "o",
+    "title": "hma"
+   },
+   "base": "aGlzdG9yeQ==.S0Ix.ZA==.bw==.aG1h",
+   "ids": [
+    "450a8c619f4ab6b2ae30a3f4ed0c9ba345cb74117dd5513c8130504d10793fd2",
+    "bb6cea99246be015b72e43cd335a08fd1014acc0c4e7c79fcd2037642f458226",
+    "7cb55e1b5eb73b26d34583ee8d0d9e70d4f8f6f54ede9deaf9b7abb2c637ba63"
+   ]
+  },
+  {
+   "row": {
+    "source": "history",
+    "kb": "KB1",
+    "date": "d",
+    "operation": "o",
+    "title": "\u0002\rG"
+   },
+   "base": "aGlzdG9yeQ==.S0Ix.ZA==.bw==.Ag1H",
+   "ids": [
+    "749363c24bdf8d71f5ca91802f88ef29badbb3cd495a358c99eef932848acad0",
+    "53d586221e15a4c665cf545bd7b2642af9cda85e996d4ed33c98a8cef121a136",
+    "4d224f62f8b1bb2d78d6e6440a717f223184ba5b43857859b882262d24d14b91"
+   ]
+  }
+ ],
+ "kb_vectors": [
+  [
+   "2024-01 Cumulative Update for Windows 11 (KB5034122)",
+   "",
+   "KB5034122"
+  ],
+  [
+   "Security Update kb1234567 (lowercase)",
+   "",
+   "kb1234567"
+  ],
+  [
+   "Update KB12345 five digits",
+   "",
+   "KB12345"
+  ],
+  [
+   "Update KB123 only three",
+   "",
+   ""
+  ],
+  [
+   "Driver Update",
+   "http://support.microsoft.com/kb/2919355",
+   "KB2919355"
+  ],
+  [
+   "Driver Update",
+   "https://support.microsoft.com/help/4034122/windows-10-update",
+   "KB4034122"
+  ],
+  [
+   "Driver Update",
+   "http://go.microsoft.com/fwlink/?kbid=1234567",
+   "KB1234567"
+  ],
+  [
+   "No KB here",
+   "",
+   ""
+  ],
+  [
+   "KB12345678 eight digits",
+   "",
+   "KB1234567"
+  ],
+  [
+   "Update (KB1234567) and (KB7654321)",
+   "",
+   "KB1234567"
+  ],
+  [
+   "",
+   "",
+   ""
+  ],
+  [
+   "Update KB 2024 rollout",
+   "",
+   ""
+  ],
+  [
+   "CVE-2024-1234 fix",
+   "",
+   ""
+  ],
+  [
+   "(KB2267602) Defender",
+   "http://support.microsoft.com/kb/9999999",
+   "KB2267602"
+  ],
+  [
+   "Mixed Case Kb1234567 Title",
+   "",
+   "Kb1234567"
+  ]
+ ],
+ "case_pair": [
+  "hma",
+  "\u0002\rG"
+ ]
+}
