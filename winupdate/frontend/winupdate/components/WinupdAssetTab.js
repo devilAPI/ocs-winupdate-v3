@@ -149,7 +149,6 @@ export async function createComponent(api) {
 				this._btn.setAttribute("aria-selected", "true")
 				this._pane.style.display = ""
 				this._pane.classList.add("active", "show")
-				this.$el.scrollIntoView({ block: "start" })
 			},
 
 			deactivateSelf() {
