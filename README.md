@@ -1,6 +1,6 @@
 <div align="center">
 
-# WinUpdate
+# ocs-winupdate-v3
 
 **Windows Update inventory for [OCS Inventory NG 3.x](https://www.ocsinventory-ng.org/)**
 Know the patch state of every Windows machine in your fleet — update history,
