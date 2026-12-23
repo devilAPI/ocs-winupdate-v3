@@ -32,19 +32,11 @@ export async function createComponent(api) {
 					"operation",
 					"status",
 					"source",
-					"actions",
 				]
 			},
 		},
 
 		methods: {
-			// defense in depth: the server already strips non-http(s)
-			// schemes at ingestion, but never bind an agent-supplied
-			// string to href unchecked
-			isHttpUrl(url) {
-				return /^https?:\/\//i.test(String(url || ""))
-			},
-
 			// the API paginates: follow every page so the table is not
 			// silently capped at the first page (hard ceiling guards the
 			// browser against pathological fleets)
@@ -132,26 +124,14 @@ export async function createComponent(api) {
 					translationkey="winupdate."
 					:canrefresh="true"
 					:cansearch="false"
-					:hascustomactions="true"
 					:canexport="true"
 					:candelete="false"
 					title="winupdate/items"
 					@reload-datatable="load"
 				>
-					<template v-slot:cell(firstActions)="slotProps">
-						<!-- defense in depth: the server already strips
-						     non-http(s) schemes, but never bind an
-						     agent-supplied string to href unchecked -->
-						<a
-							v-if="isHttpUrl(slotProps.row.item.support_url)"
-							class="btn btn-sm btn-outline-secondary"
-							:href="slotProps.row.item.support_url"
-							target="_blank"
-							rel="noopener noreferrer"
-						>
-							{{ $t('winupdate.support_link') }}
-						</a>
-					</template>
+					<!-- no per-row support action: the support URL is
+					     identical on every row, so a per-row link only
+					     added noise; the API still serves support_url -->
 				</Datatable>
 			</div>
 		`,

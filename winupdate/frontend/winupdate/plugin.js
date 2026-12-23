@@ -35,11 +35,11 @@ window.OCS_EXTENSIONS["winupdate"] = {
 		})
 
 		// machine detail page section
-		const slotMod = await api.importModule(
-			"/extensions/winupdate/components/WinupdAssetSlot.js"
+		const tabMod = await api.importModule(
+			"/extensions/winupdate/components/WinupdAssetTab.js"
 		)
 		api.registerSlot("inventory.asset.detail.afterAccountInfo", {
-			component: async () => slotMod.createComponent(api),
+			component: async () => tabMod.createComponent(api),
 		})
 	},
 }

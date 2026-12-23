@@ -72,7 +72,9 @@ scheduled tasks. The collector rides the v3 template system:
 - 🖥️ **Console UI** — *Windows Update* menu entry with a dashboard
   (stat cards, status pie via apexcharts, recent failed updates), a machines
   table, and a full update-history view with KB / status / machine filters.
-  A per-machine widget on every asset detail page.
+  A native-looking "Windows Update" tab on every Windows machine's asset
+  detail page (self-injected through the extension slot - no core files
+  modified; non-Windows machines keep their tab bar untouched).
 - 🌍 **i18n** — English, French, German (easy to extend).
 - 🔐 **Authorization done right** — every endpoint enforces OCS's per-asset
   scope (`AssetScopeMixin`): a permission-scoped operator only ever sees
@@ -242,7 +244,7 @@ winupdate/
 │   └── tests/                   # 25 pytest tests
 ├── frontend/winupdate/          # Vue module (deployed to public/extensions/)
 │   ├── plugin.js                # extension entry point
-│   ├── components/              # page, dashboard, machines, history, asset slot
+│   ├── components/              # page, dashboard, machines, history, asset tab
 │   └── locales/                 # en / fr / de
 └── v2-plugin/                   # the original v2 plugin, kept for reference
 ```
