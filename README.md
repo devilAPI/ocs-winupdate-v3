@@ -72,9 +72,10 @@ scheduled tasks. The collector rides the v3 template system:
 - 🖥️ **Console UI** — *Windows Update* menu entry with a dashboard
   (stat cards, status pie via apexcharts, recent failed updates), a machines
   table, and a full update-history view with KB / status / machine filters.
-  A native-looking "Windows Update" tab on every Windows machine's asset
-  detail page (self-injected through the extension slot - no core files
-  modified; non-Windows machines keep their tab bar untouched).
+  A native "Windows Update" tab on Windows machines' asset detail pages
+  (rendered by core from an extension-provided category, with content delivered
+  through the extension slot and Vue Teleport - no core files modified;
+  non-Windows machines keep their tab bar untouched).
 - 🌍 **i18n** — English, French, German (easy to extend).
 - 🔐 **Authorization done right** — every endpoint enforces OCS's per-asset
   scope (`AssetScopeMixin`): a permission-scoped operator only ever sees
@@ -227,6 +228,9 @@ covered, scoped-operator authz probe).
 | `v1.0.1` | Security hardening: per-asset authz on viewsets + dashboard, URL scheme filtering |
 | `v1.0.2` | Scoped ingest endpoint & sweeps, data migration 0002 (URL strip) |
 | `v1.0.3` | PR-review polish: malformed-param 500 fix, PageHeader props, locale keys, dead-code removal |
+| `v1.0.4` | Failsafe installer for existing OCS v3 installations |
+| `v1.0.5` | Asset-detail tab, Machines-tab fix, simplified update history |
+| `v1.0.6` | Stable core-rendered asset tab using the pkgmgr pattern and Vue Teleport |
 
 ## Project layout
 

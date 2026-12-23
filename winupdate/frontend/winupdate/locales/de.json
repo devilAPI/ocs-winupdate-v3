@@ -38,6 +38,8 @@
     "status_succeeded_with_errors": "Erfolgreich mit Fehlern",
     "status_aborted": "Abgebrochen",
     "machine_section_title": "Windows Update",
-    "asset_name": "Maschine"
-  }
+    "asset_name": "Maschine",
+    "no_data_for_machine": "Diese Maschine hat noch keine Windows-Update-Daten gemeldet."
+  },
+  "category.Windows Update": "Windows Update"
 }
