@@ -170,6 +170,19 @@ EOF
     else
         bad "T5.6 OCS_MAINTENANCE_CONFIRMED env equivalent works (rc=$rc)"
     fi
+    # A venv interpreter is commonly a symlink chain to the system Python.
+    # The installer must preserve that path, not readlink -f it into the system
+    # installation and silently lose the venv's packages/environment.
+    mkdir -p "$FAKE/venv/bin"
+    ln -s "$FAKE_PY" "$FAKE/venv/bin/python3"
+    ln -s python3 "$FAKE/venv/bin/python"
+    FAKE_VENV_PY="$FAKE/venv/bin/python"
+    out="$(run_fake --dry-run --python "$FAKE_VENV_PY")"; rc=$?
+    if [ "$rc" -eq 0 ] && echo "$out" | grep -Fq "python:  $FAKE_VENV_PY"; then
+        ok "T5.7 symlinked venv python keeps its venv path"
+    else
+        bad "T5.7 symlinked venv python keeps its venv path (rc=$rc: $(echo "$out" | tail -3))"
+    fi
 fi
 
 # ===========================================================================

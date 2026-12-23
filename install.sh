@@ -790,7 +790,10 @@ FAIL  no usable python interpreter found (need one that can import Django).
 EOF
     exit 1
 fi
-PY="$(readlink -f "$(command -v "$PY")")"
+# Resolve the command name, but NEVER readlink -f the interpreter itself: a
+# venv's bin/python is commonly a symlink to the system Python, and resolving
+# that final symlink would escape the venv and lose its Django/DB environment.
+PY="$(command -v "$PY")" || die "could not resolve the selected python interpreter"
 ok "python:  $PY ($("$PY" -c 'import django; print("Django", django.get_version())' 2>/dev/null || echo "django import failed"))"
 
 export WINUPDATE_BACKEND_DIR="$BACKEND_DIR"
