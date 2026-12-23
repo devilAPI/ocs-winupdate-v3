@@ -177,7 +177,8 @@ Endpoints live under `/winupdate/` at the backend root (the extension’s
 | `ingest/` | POST | Immediate scoped ingestion of one asset; expected report errors return 409 |
 
 List pages default to 100 rows and are capped at 1000. Dashboard machines have
-next/previous links. Invalid pagination is rejected before data queries.
+next/previous links. Pagination is capped at 1000 rows; offsets above
+1,000,000 and malformed dashboard pagination are rejected before data queries.
 Machines requires the state view permission, History the item view permission,
 and Dashboard both. Ingest additionally requires the appropriate add/change/
 delete permissions and is throttled.
@@ -231,15 +232,43 @@ machine: both runs emitted 80 valid rows (78 history + 2 hotfix), empty
 reports. Collector tests use mocked COM/registry probes; the real Windows run
 is separate.
 
+### Shared-rig verification
+
+The release was deployed through `install.sh` on the shared PostgreSQL rig and
+checked end to end:
+
+- A fresh isolated LXC testbed passed **127/127 backend tests** with no
+  migration diff; the deployed backend also passed Django’s system check.
+- Two distinct real Win11 agent reports each contained 80 valid rows with empty
+  `ERROR`. Independent recomputation matched **80/80 event IDs**, all 80 IDs
+  were stable across reports, and the second ingestion preserved **80/80
+  `first_seen` values** without duplicates or tombstone growth.
+- The claimed worker processed the first report, processed zero assets on an
+  immediate fresh rerun, and released its claim. Manual ingest returned HTTP
+  200 with 80 present rows.
+- Real browser checks passed **17/17 asset-tab switches**, including repeated
+  Windows Update ↔ Package managers switches, with no white screen or page
+  errors. Dashboard, Machines, History, filters and both CSV downloads passed;
+  the final history export contained all 80 rows.
+- Linux asset 4 rendered no WinUpdate tab or mount and made **zero WinUpdate
+  backend API calls**. Only asset 3 has WinUpdate state/items. pkgmgr and the
+  pre-existing winget folders remained intact, and both enabled extensions
+  stayed healthy.
+
+The rig has no core automation daemon, so the active hourly scheduler row and
+direct worker execution were verified, but **wall-clock hourly triggering was
+not**. PostgreSQL `EXPLAIN` plans and production-driver fetch/buffering behavior
+also remain deployment-specific measurements, not claims made by this project.
+
 ## Compatibility and limits
 
 - OCS Inventory NG **3.x**, Django/DRF backend and Vue console; not OCS 2.x or
   the legacy Perl agent.
 - Windows clients supported by the v3 agent with Windows PowerShell 5.1.
-- PostgreSQL is the production verification target. Upgrade installation on
-  backends without transactional DDL (for example MySQL) is refused; fresh
-  installation remains available. MySQL cursor buffering and production query
-  plans are not claimed as verified.
+- The installer upgrade and runtime flows were verified on PostgreSQL.
+  Installation on backends without transactional DDL (for example MySQL) is
+  refused for upgrades; fresh installation remains available. MySQL cursor
+  buffering and production query plans are not claimed as verified.
 - Non-standard paths are supported through explicit installer overrides.
   Unsupported core models, uncertain registry state or uncertain schema state
   fail closed with a manual-recovery message.
