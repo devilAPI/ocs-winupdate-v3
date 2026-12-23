@@ -1,110 +1,227 @@
-# WinUpdate — Windows Update extension for OCS Inventory NG 3.x
+<div align="center">
 
-Rewrite of the classic v2 `winupdate` plugin (Perl/PHP era, see `v2-plugin/`)
-as a native **OCS Inventory v3 extension**: Django + DRF backend, Vue 3
-frontend module, Dart-agent integration via the v3 template-section system.
-No PHP, no Perl, no v2 plugin mechanisms.
+# WinUpdate
 
-## What it does
+**Windows Update inventory for [OCS Inventory NG 3.x](https://www.ocsinventory-ng.org/)**
+Know the patch state of every Windows machine in your fleet — update history,
+result codes, last scan, pending reboots — as a native v3 extension.
 
-- **Inventory**: every Windows machine reports its Windows Update state
-  through a v3 template section (`WinUpd WIN`, PowerShell, JSON output):
-  - update history entries (KB, title, date, operation, result status and
-    raw result code, support URL, description)
-  - installed hotfixes that never appear in the update history
-  - machine-level state: last successful scan, last successful install,
-    pending-reboot flag, Windows Update service state
-- **Backend**: `/api/winupdate/` — `dashboard/`, `machines/`, `items/`,
-  `ingest/` (DRF, model-permission gated)
-- **Frontend**: "Windows Update" console menu (dashboard with status pie and
-  recent failures, machines table, update-history table with KB/status
-  filters) plus a widget on each machine's detail page. i18n: en/fr/de.
+[![OCS Inventory 3.x](https://img.shields.io/badge/OCS%20Inventory-3.x-blueviolet)](https://github.com/OCSInventory-NG/OCSInventory-Server-Backend-Rework)
+[![Version](https://img.shields.io/badge/version-1.0.3-blue)](#releases)
+[![License: GPLv2](https://img.shields.io/badge/license-GPLv2-green)](LICENSE)
+[![Backend](https://img.shields.io/badge/backend-Django%20%2B%20DRF-092e20)](https://www.django.com/)
+[![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](https://vuejs.org/)
+[![Tests](https://img.shields.io/badge/tests-25%20passing-brightgreen)](#testing)
 
-## Architecture (why no staging/bootstrap package)
+*Django + DRF backend · Vue 3 console module · zero client-side staging · zero core modifications*
 
-The collector (`backend/winupdate/collector.ps1`) is embedded into the
-template section's `target` (a `TextField`) by the `winupdate_setup`
-management command, as a base64 payload decoded and `Invoke-Expression`-ed
-by the agent's `powershell.exe -Command` invocation. So — unlike file-based
-collectors — nothing has to be staged on the client first and no bootstrap
-deployment package is needed. Base64-embedding also sidesteps all
-command-line quoting and statement-separator pitfalls.
+</div>
+
+---
+
+## Why
+
+Windows Update reporting in OCS traditionally meant the old v2 plugin
+mechanism: a Perl/PHP-era contraption with XML section parsing, a separate
+PHP console page and hand-maintained hooks. **WinUpdate is that plugin,
+rebuilt from scratch for the OCS v3 extension system** — same data, modern
+architecture, none of the legacy machinery.
+
+For every Windows machine in your fleet you get:
+
+| What | Details |
+|---|---|
+| **Update history** | KB number, title, date, operation, human-readable *and* raw result code (1–5), support URL, description |
+| **Machine state** | Last successful scan, last successful install, pending-reboot flag, `wuauserv` service state |
+| **Hotfixes** | Installed hotfixes that never made it into the update history (`Get-HotFix` gap) |
+| **Fleet dashboard** | Status distribution (succeeded / failed / in-progress…), machines pending reboot, recent failures |
+
+And everything is queryable through a clean REST API.
+
+## How it works
+
+No scripts to stage on clients, no bootstrap deployment packages, no
+scheduled tasks. The collector rides the v3 template system:
 
 ```
-agent (Dart)                     server (Django)
-┌────────────────────┐  PUT template_inventory   ┌─────────────────────────┐
-│ runs section        │ ────────────────────────▶ │ asset.InventorySection  │
-│ 'WinUpd WIN' (PW/   │                           │  (per-update rows)      │
-│ JSON) → collector   │                           │        │ ingestion.py   │
-│ .ps1 (inline)       │                           │        ▼                │
-└────────────────────┘                           │ WinupdState/WinupdItem  │
-                                                 │  (own extension tables) │
-                                                 └───────────┬─────────────┘
-                                                   /api/winupdate/* ◀── Vue
+ Windows agent (Dart)                OCS server (Django)
+┌───────────────────────────┐        ┌─────────────────────────────────┐
+│ inventory cycle           │        │                                 │
+│  └─ template section      │  PUT   │ asset.InventorySection rows     │
+│      'WinUpd WIN' (PW/JSON)──────▶│        │                        │
+│       └─ collector.ps1    │        │        ▼  ingestion.py          │
+│          (embedded        │        │  WinupdState / WinupdItem      │
+│           base64, runs    │        │   (extension's own tables)     │
+│           update-history  │        │        │                        │
+│           COM + Get-HotFix)       │        ▼                        │
+└───────────────────────────┘        │  /api/winupdate/*   ▶ Vue UI   │
+                                     └─────────────────────────────────┘
 ```
 
-## Install (clean server)
+1. `winupdate_setup` embeds the PowerShell collector into the **`WinUpd WIN`**
+   template section as a base64 payload — the agent decodes and runs it with
+   `powershell.exe -Command` at every inventory cycle (120 s default timeout,
+   no files written to the client).
+2. The agent reports the rows through the normal template-inventory channel.
+3. The extension ingests them into its own tables — transactionally,
+   staleness-gated (a machine is re-ingested only when its inventory changed).
+4. The console and API read from the extension tables. Nothing core is touched.
 
-The backend ships with its migrations (`backend/winupdate/migrations/`), so a
-normal install applies them automatically. If you modified the models,
-generate migrations **on the server** (it has the DB environment) and commit
-them with the code as one atomic step:
+## Features
+
+- 🖥️ **Console UI** — *Windows Update* menu entry with a dashboard
+  (stat cards, status pie via apexcharts, recent failed updates), a machines
+  table, and a full update-history view with KB / status / machine filters.
+  A per-machine widget on every asset detail page.
+- 🌍 **i18n** — English, French, German (easy to extend).
+- 🔐 **Authorization done right** — every endpoint enforces OCS's per-asset
+  scope (`AssetScopeMixin`): a permission-scoped operator only ever sees
+  machines they may already see in the console. No existence oracles, scoped
+  lazy sweeps, scoped dashboards.
+- 🛡️ **Hardened ingest path** — agent-supplied support URLs are reduced to
+  http(s) schemes (stored-XSS defense, mirrored in the frontend), field
+  lengths capped, snapshot replacement atomic.
+- ⚡ **Built for fleets** — pagination-following tables, staleness-gated
+  ingestion (no per-request full-fleet sweeps), indexed queries.
+- 📦 **Self-contained** — one folder, own migrations, own permission models;
+  nothing outside the `winupdate` namespace is ever modified.
+
+## Installation
+
+Requirements: an OCS Inventory NG 3.x server (backend + console) with the
+default Windows templates loaded, and the v3 Dart agent on Windows machines
+(nothing to install on the clients).
 
 ```bash
-# 0. (only after model changes) regenerate migrations ON THE SERVER:
-#    python manage.py makemigrations winupdate
-#    then copy extensions/winupdate/migrations/ back into your checkout
-
-# 1. copy the extension into the server's extensions dir
-#    (backend app content only: the folder that contains extension.json)
+# 1. backend: copy the extension app into the server's extensions dir
 cp -r winupdate/backend/winupdate /opt/ocs-backend/extensions/winupdate
 
-# 2. register, migrate, enable
+# 2. register, migrate, enable, provision the template section
 cd /opt/ocs-backend
 python manage.py extensions install winupdate
 python manage.py extensions enable winupdate
-python manage.py winupdate_setup     # creates the WinUpd WIN template section
+python manage.py winupdate_setup
 
 # 3. restart the app server so the new routes are mounted
-#    (runserver: kill + start; production: restart your WSGI workers)
+#    (dev runserver: kill + start · production: restart WSGI/ASGI workers)
 
-# 4. frontend: copy into the console's public extensions dir
-cp -r winupdate/frontend/winupdate <frontend>/public/extensions/winupdate
+# 4. frontend: copy the module into the console's public extensions dir
+cp -r winupdate/frontend/winupdate <console>/public/extensions/winupdate
 ```
 
-The section is attached to every `WIN` template; agents pick it up on their
-next inventory run and report automatically. No client-side staging, no
-deployment package, no scheduled task required.
+Agents pick the section up on their **next inventory run** — nothing else to
+do. `winupdate_setup` is idempotent and safe to re-run after every extension
+upgrade (it refreshes the embedded collector).
 
-## Production notes
+<details>
+<summary><strong>Upgrading / model changes</strong></summary>
 
-- Ingestion is lazy and staleness-gated: a machine is re-ingested only when
-  its inventory changed (`asset.last_update` vs the last ingest), and each
-  ingest runs in a single DB transaction (snapshot replace is atomic).
-- Frontend tables follow the API pagination (up to 40 pages x 500 rows).
-- All endpoints are read-only except `ingest/` (admin/debug) and gated by the
-  extension's own Django model permissions (`winupdate_view_winupdstate`).
-- `winupdate_setup` is idempotent: safe to re-run after every upgrade
-  (it refreshes the embedded collector).
-- Security: all endpoints enforce the core per-asset authorization
-  (`AssetScopeMixin` / `visible_asset_ids_for`): a permission-scoped user
-  only ever sees machines they may already see in the console. Agent-supplied
-  support URLs are reduced to http(s) schemes at ingestion (stored-XSS
-  hardening), and the frontend additionally refuses to bind a non-http(s)
-  URL to an href. Operations note: the `WinUpd WIN` template section runs
-  PowerShell on every Windows agent at inventory time - this is the core
-  template system working as designed, but it means anyone who can edit
-  template sections has fleet code execution. Restrict template-edit
-  permissions accordingly.
+The shipped migrations apply automatically on `extensions install`. If you
+modified the models yourself, generate migrations **on the server** (it has
+the DB environment) and commit them with the code as one atomic step:
 
-## Development
+```bash
+python manage.py makemigrations winupdate
+cp /opt/ocs-backend/extensions/winupdate/migrations/*.py <your-checkout>/winupdate/backend/winupdate/migrations/
+```
 
-- Backend tests: `pytest extensions/winupdate` (inside the server venv)
-- Data flow tests live in `backend/winupdate/tests/`
-- Namespace: everything is namespaced `winupdate` / `WinUpd` (tables,
-  API route, template section, frontend folder) — never touches core tables
-  except reading inventory sections.
+Data migrations ship too: `0002` strips pre-1.0.1 non-http(s) support URLs
+from stored rows.
+</details>
+
+## API
+
+All endpoints live under `/api/winupdate/` (or your deployment's API prefix +
+`winupdate/`), use the standard token auth, and require the extension's
+model permissions (`winupdate_view_winupdstate` / `winupdate_view_winupditem`).
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `dashboard/` | GET | Aggregates: machines, reboot-pending count, status distribution, recent failed updates |
+| `machines/` | GET | Per-machine state (filterable by `?asset=`, ordering) |
+| `items/` | GET | Update history (filters: `?asset=`, `?kb=`, `?status=`, `?source=`, search, ordering) |
+| `ingest/` | POST | Force re-ingestion of one asset's section data (admin/debug) |
+
+**Per-asset authorization is enforced on every endpoint.** A user restricted
+to a machine group receives empty results for everything outside their scope —
+including filtered queries and the ingest endpoint (identical 404 for
+"doesn't exist" and "not yours").
+
+## Security notes
+
+- All endpoints enforce the core per-asset authorization (`AssetScopeMixin` /
+  `visible_asset_ids_for`) — scoped users see scoped data, scoped sweeps, no
+  existence oracles.
+- Agent-supplied URLs are scheme-filtered at ingestion (`http`/`https` only);
+  the frontend additionally refuses to bind non-http(s) strings to `href`
+  (two-layer stored-XSS defense).
+- Ingestion is transactional: a machine's snapshot is replaced atomically or
+  not at all.
+- ⚠️ **Operational awareness:** the `WinUpd WIN` template section executes
+  PowerShell on every Windows agent at inventory time. That is the OCS v3
+  template system working as designed — but it means *anyone who can edit
+  template sections has fleet code execution*. Restrict template-edit
+  permissions accordingly and monitor section changes.
+
+## Testing
+
+25 tests cover ingestion semantics, setup idempotency, per-asset
+authorization (scoped users, hidden-machine filters, ingest scoping),
+URL-scheme hardening, the data migration, and malformed-input handling:
+
+```bash
+# inside the OCS server environment, with the extension installed:
+python -m pytest extensions/winupdate -q
+```
+
+The extension was verified live against a Windows 11 machine on a real OCS 3.x
+server (48 updates reported, mixed succeeded/failed history, hotfix gap
+covered, scoped-operator authz probe).
+
+## Compatibility
+
+- OCS Inventory NG **3.x** (Django backend, Vue console, Dart agent) —
+  not compatible with 2.x servers or the legacy Perl agent.
+- Windows clients: anything the v3 agent supports (Windows 10/11, Server)
+  with Windows PowerShell 5.1 (the section invokes `powershell.exe`).
+- PostgreSQL / MySQL backends (no database-specific SQL used).
+
+## Releases
+
+| Tag | Highlights |
+|---|---|
+| `v1.0.0` | Initial production-ready release: collector, ingestion, API, Vue module, i18n |
+| `v1.0.1` | Security hardening: per-asset authz on viewsets + dashboard, URL scheme filtering |
+| `v1.0.2` | Scoped ingest endpoint & sweeps, data migration 0002 (URL strip) |
+| `v1.0.3` | PR-review polish: malformed-param 500 fix, PageHeader props, locale keys, dead-code removal |
+
+## Project layout
+
+```
+winupdate/
+├── backend/winupdate/           # Django app (deployed as extensions/winupdate)
+│   ├── collector.ps1            # the PowerShell collector (embedded base64)
+│   ├── models.py                # WinupdState, WinupdItem
+│   ├── ingestion.py             # template-section rows -> extension tables
+│   ├── views.py / urls.py       # DRF endpoints (asset-scoped)
+│   ├── serializers.py
+│   ├── management/commands/winupdate_setup.py   # template provisioning
+│   ├── migrations/              # 0001 initial + 0002 URL strip
+│   └── tests/                   # 25 pytest tests
+├── frontend/winupdate/          # Vue module (deployed to public/extensions/)
+│   ├── plugin.js                # extension entry point
+│   ├── components/              # page, dashboard, machines, history, asset slot
+│   └── locales/                 # en / fr / de
+└── v2-plugin/                   # the original v2 plugin, kept for reference
+```
+
+## Credits
+
+Rewrite of the classic v2 `winupdate` plugin, originally written by
+**Guillaume Priou** and **Gilles Dubois**, with contributions from
+**Léa Droguet** and **Charlène Auger** — see `v2-plugin/` for the original
+code and its history.
 
 ## License
 
-GPLv2 (see [LICENSE](LICENSE)), like the original v2 plugin.
+[GPLv2](LICENSE) — same license as the original v2 plugin and OCS Inventory NG.
