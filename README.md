@@ -92,6 +92,37 @@ Requirements: an OCS Inventory NG 3.x server (backend + console) with the
 default Windows templates loaded, and the v3 Dart agent on Windows machines
 (nothing to install on the clients).
 
+### One-shot installer (recommended)
+
+```bash
+git clone https://github.com/devilAPI/ocs-winupdate-v3.git
+cd ocs-winupdate-v3
+
+# run in the OCS server's environment (the env your app server uses):
+source /path/to/your/ocs-env.sh        # env file / venv activate / ...
+./install.sh                           # or: ./install.sh --dry-run first
+```
+
+The installer is built for *existing, possibly non-standard* installations:
+
+- **Auto-detects** the backend root, the OCS venv python, the `EXTENSIONS_DIR`
+  (read live from Django settings) and the console's `public/extensions` —
+  every one of them overridable: `--backend`, `--python`, `--console`,
+  `--extensions-dir`, or the `OCS_BACKEND_DIR` / `OCS_CONSOLE_DIR` /
+  `OCS_PYTHON` environment variables.
+- **Fails safe**: DB-connection preflight before touching anything, timestamped
+  backup of any previous installation, automatic **rollback on failure**,
+  `.installed` marker preserved on upgrades, write-permission checks.
+- **Idempotent**: re-running it is an in-place upgrade (`winupdate_setup` is
+  idempotent; `extensions install` re-applies migrations cleanly).
+- **`--restart`** restarts the detected app server (dev `runserver` with the
+  same command line, or a systemd unit matching `ocs*`); without it you get
+  clear instructions instead.
+- **`--dry-run`** prints the full plan and changes nothing.
+- Never touches anything outside the `winupdate` namespace.
+
+### Manual install
+
 ```bash
 # 1. backend: copy the extension app into the server's extensions dir
 cp -r winupdate/backend/winupdate /opt/ocs-backend/extensions/winupdate
@@ -198,6 +229,7 @@ covered, scoped-operator authz probe).
 ## Project layout
 
 ```
+install.sh                       # failsafe installer/upgrade script
 winupdate/
 ├── backend/winupdate/           # Django app (deployed as extensions/winupdate)
 │   ├── collector.ps1            # the PowerShell collector (embedded base64)
