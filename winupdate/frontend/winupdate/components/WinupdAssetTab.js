@@ -7,7 +7,8 @@
 // it. This component is mounted through the
 // inventory.asset.detail.afterAccountInfo slot and teleports its UI into that
 // tab pane. Vue and bootstrap-vue-next retain ownership of all tab DOM and
-// state; if the pane cannot be found, the UI renders inline as a fallback.
+// state. Data can render inline as a fallback; without a generated pane and
+// without data, nothing is rendered (non-Windows assets stay untouched).
 export async function createComponent(api) {
 	const Alert = api.getComponent("Alert")
 	const Loader = api.getComponent("Loader")
@@ -34,8 +35,8 @@ export async function createComponent(api) {
 				errormsg: null,
 				state: null,
 				items: [],
-				// DOM element of the core-generated tab pane. Null until found,
-				// in which case Teleport is disabled and the UI stays inline.
+				// DOM element of the core-generated tab pane. Null until found;
+				// Teleport is then disabled and only data-bearing UI falls back inline.
 				paneEl: null,
 				locateTimer: null,
 				locateTries: 0,
@@ -123,7 +124,7 @@ export async function createComponent(api) {
 
 		template: `
 			<Teleport :to="paneEl" :disabled="!paneEl">
-				<div class="winupdate-asset-tab winupdate-ext-mount">
+				<div v-if="paneEl || state" class="winupdate-asset-tab winupdate-ext-mount">
 					<div v-if="loading" class="ocs-loader"><Loader /></div>
 					<Alert v-else-if="errored" variant="danger" :message="errormsg" />
 					<Alert
