@@ -259,13 +259,20 @@ def dump_table(table, chunk_size=1000):
     """Raw dump of a whole table: column list + serialized rows.
 
     Rows are fetched in chunks (fetchmany) so memory stays bounded on large
-    tables. Refuses non-scalar values (dict/list): those mean a JSON column
-    reached through a raw cursor, which cannot be restored portably.
+    tables. The dump is DETERMINISTICALLY ordered by the first column
+    (Django extension tables always have their "id" primary key first):
+    PostgreSQL returns rows in physical order, which changes after a
+    DELETE+INSERT restore, and an unordered re-read would make recovery
+    verification report false "content differs" mismatches.
+
+    JSON columns (dict/list values from a raw cursor) are serialized with
+    the same tagged envelope as ORM dumps ({"__type__": "json", ...}) and
+    restored via adapt_raw_value (json.dumps -> server-side jsonb cast).
     """
     from django.db import connection
 
     with connection.cursor() as cursor:
-        cursor.execute(f"SELECT * FROM {quote(table)}")
+        cursor.execute(f"SELECT * FROM {quote(table)} ORDER BY 1")
         columns = [col[0] for col in cursor.description]
         rows = []
         while True:
@@ -275,13 +282,6 @@ def dump_table(table, chunk_size=1000):
             for row in chunk:
                 serialized = []
                 for value in row:
-                    if isinstance(value, (dict, list)):
-                        raise RuntimeError(
-                            f"table {table} contains a non-scalar (JSON) value; "
-                            "the installer snapshot only supports scalar column "
-                            "types in extension tables - update the installer "
-                            "before installing this version"
-                        )
                     serialized.append(serialize_value(value))
                 rows.append(serialized)
     return {"columns": columns, "rows": rows}

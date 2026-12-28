@@ -641,12 +641,17 @@ fi
 # --- T3.28b an unowned --restart-unit is refused (ownership verification):
 # a unit whose ExecStart/WorkingDirectory/Environment reference neither the
 # backend nor its venv must never be restarted, explicitly requested or not.
+# Contract since the restart-failure redesign: an unowned unit is NEVER
+# restarted (that refusal is absolute), but the completed install is kept
+# (rc=0) with a manual-restart ACTION REQUIRED note instead of a rollback.
 out="$(run_installer "$TB_A" "$INSTALL_SH" --maintenance-confirmed \
     --restart-unit definitely-not-ours.service 2>&1)"; rc=$?
-if [ "$rc" -eq 2 ] && echo "$out" | grep -q "not verifiably owned by $TB_A"; then
-    ok "T3.28b unowned --restart-unit is refused"
+if [ "$rc" -eq 0 ] \
+   && echo "$out" | grep -q "not verifiably owned by $TB_A" \
+   && echo "$out" | grep -q "ACTION REQUIRED"; then
+    ok "T3.28b unowned --restart-unit is never restarted; install kept (restart pending)"
 else
-    bad "T3.28b unowned --restart-unit is refused (rc=$rc: $(echo "$out" | tail -3))"
+    bad "T3.28b unowned --restart-unit is never restarted; install kept (rc=$rc: $(echo "$out" | tail -3))"
 fi
 
 # --- T3.29 fresh-install failure with coordinated recovery (testbed B,
@@ -720,6 +725,125 @@ if [ "$rc" -eq 0 ] && echo "$out" | grep -q "no database changes detected"; then
     ok "T3.40 recover on an unchanged environment is a verified no-op"
 else
     bad "T3.40 recover on an unchanged environment is a verified no-op (rc=$rc: $out)"
+fi
+
+# --- T3.41: dump_table is deterministic (ORDER BY id) and round-trips JSON
+#     columns through replace_table_rows. Regression test for two production
+#     incidents: (a) an unordered dump made recovery verification report a
+#     false "content differs" after a DELETE+INSERT restore (physical row
+#     order changes); (b) JSON columns (winupdate_winupdaction.asset_ids)
+#     were refused by the raw dumper, which would have broken the NEXT
+#     upgrade's snapshot.
+#     The sqlite testbed cannot host a jsonb column, so the JSON-column part
+#     is covered by the pure-python envelope round trip below; the live
+#     Postgres path is verified on the rig.
+if ( source "$TB_B/env.sh" && cd "$TB_B" && INSTALLER_DIR="$INSTALLER_DIR" "$OCS_TESTBED_PYTHON" - <<'EOF'
+import django, os, sys
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", os.environ["DJANGO_SETTINGS_MODULE"])
+# the installer helpers are scripts (no package): put the installer dir on
+# sys.path and import the module directly
+sys.path.insert(0, os.environ["INSTALLER_DIR"])
+django.setup()
+from django.db import connection
+from installer_common import (
+    dump_table, replace_table_rows, serialize_value, deserialize_value,
+    adapt_raw_value,
+)
+
+with connection.cursor() as cur:
+    cur.execute("DROP TABLE IF EXISTS winupdate_jsonprobe")
+    cur.execute(
+        "CREATE TABLE winupdate_jsonprobe ("
+        " id bigint PRIMARY KEY, payload text, note text)"
+    )
+    # insert in shuffled order so physical order differs from id order
+    for i in (3, 1, 2):
+        cur.execute(
+            "INSERT INTO winupdate_jsonprobe (id, payload, note) "
+            "VALUES (%s, %s, %s)",
+            [i, '{"asset_ids": [%s, %s]}' % (i, i * 10), "row %s" % i],
+        )
+dump1 = dump_table("winupdate_jsonprobe")
+ids = [r[0] for r in dump1["rows"]]
+assert ids == sorted(ids), "dump must be deterministically ordered, got %r" % ids
+
+# restore with the rows in REVERSED order: physical order changes, but the
+# next deterministic dump must compare exactly equal (this is what recovery
+# verification does)
+replace_table_rows("winupdate_jsonprobe", dump1["columns"], list(reversed(dump1["rows"])))
+dump2 = dump_table("winupdate_jsonprobe")
+assert dump2 == dump1, "round trip must be byte-identical after a reversed-order restore"
+
+with connection.cursor() as cur:
+    cur.execute("DROP TABLE winupdate_jsonprobe")
+
+# JSON envelope round trip (the winupdate_winupdaction.asset_ids path):
+# serialize -> deserialize -> adapt must reproduce the original JSON value
+for value in ({"asset_ids": [3, 5]}, [1, "x", None]):
+    env = serialize_value(value)
+    assert env["__type__"] == "json", env
+    back = deserialize_value(env)
+    assert back == value, (back, value)
+    assert adapt_raw_value(back) == __import__("json").dumps(value)
+print("JSON-ROUNDTRIP-OK")
+EOF
+) 2>"$WORK/t341.log" | grep -q JSON-ROUNDTRIP-OK; then
+    ok "T3.41 dump_table: deterministic order + JSON column round trip"
+else
+    bad "T3.41 dump_table: deterministic order + JSON column round trip (see $WORK/t341.log)"
+fi
+
+# --- T3.42: wait_for_unit accepts SysV-generated forking units that never
+#     expose a MainPID (Type=forking, GuessMainPID=no, RemainAfterExit=yes -
+#     e.g. Debian's uwsgi SysV wrapper), while still requiring a NEW pid for
+#     units that do expose one. Production incident: a healthy uwsgi restart
+#     was reported as failed and rolled back a good install.
+wait_stub_dir="$WORK/wait-stub"
+mkdir -p "$wait_stub_dir"
+cat > "$wait_stub_dir/systemctl" <<'EOF'
+#!/usr/bin/env bash
+# stub systemctl: a SysV-style forking unit with MainPID=0, always active
+case "$*" in
+  *is-active*) exit 0 ;;
+  *-p\ MainPID*) echo 0 ;;
+  *-p\ Type*) echo forking ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$wait_stub_dir/systemctl"
+# extract wait_for_unit from install.sh and test it against the stub
+if sed -n '/^wait_for_unit() {/,/^}/p' "$INSTALL_SH" > "$wait_stub_dir/unit-func.sh"    && grep -q "wait_for_unit() {" "$wait_stub_dir/unit-func.sh"; then
+    if ( PATH="$wait_stub_dir:$PATH"
+         systemctl() { "$wait_stub_dir/systemctl" "$@"; }
+         sleep() { :; }
+         . "$wait_stub_dir/unit-func.sh"
+         wait_for_unit uwsgi.service 0 ) >/dev/null 2>&1; then
+        ok "T3.42 wait_for_unit accepts a forking unit with no MainPID (SysV uwsgi)"
+    else
+        bad "T3.42 wait_for_unit accepts a forking unit with no MainPID (SysV uwsgi)"
+    fi
+    # negative: a unit that DOES expose a pid must not accept the unchanged old pid
+    cat > "$wait_stub_dir/systemctl" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *is-active*) exit 0 ;;
+  *-p\ MainPID*) echo 4242 ;;
+  *-p\ Type*) echo simple ;;
+  *) exit 0 ;;
+esac
+EOF
+    chmod +x "$wait_stub_dir/systemctl"
+    if ( PATH="$wait_stub_dir:$PATH"
+         systemctl() { "$wait_stub_dir/systemctl" "$@"; }
+         sleep() { :; }
+         . "$wait_stub_dir/unit-func.sh"
+         wait_for_unit native.service 4242 ) >/dev/null 2>&1; then
+        bad "T3.43 wait_for_unit must reject an unchanged MainPID (native unit)"
+    else
+        ok "T3.43 wait_for_unit must reject an unchanged MainPID (native unit)"
+    fi
+else
+    bad "T3.42 could not extract wait_for_unit from install.sh"
 fi
 
 # --- T4: scoped restart + bounded process/HTTP health checks, the

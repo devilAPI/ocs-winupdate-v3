@@ -15,6 +15,7 @@ import {
 	injectionMatchesAsset,
 	isDetailCategoriesCall,
 	winupdateDetailAssetId,
+	WINUPDATE_PANE_HIDE_CSS,
 } from "../lib/detailTab.js"
 
 function makeHarness(pathname = "/inventory/asset/42", options = {}) {
@@ -534,4 +535,26 @@ test("categories response waiting for a base that records nothing does not injec
 	const out = await outPromise
 	assert.equal(out, shared)
 	assert.equal(state.injectedAssetId, null)
+})
+
+
+// Regression test (production bug): the core "No inventory data available"
+// fallback sits at varying wrapper depths depending on the console build -
+// a direct child in the dev console, but nested (pane > div > .row > .col >
+// .alert) in built SPAs. The pane-hide CSS must therefore contain a
+// depth-independent rule, not only the direct-child one.
+test("pane-hide CSS hides the core fallback at any wrapper depth", () => {
+	assert.ok(
+		WINUPDATE_PANE_HIDE_CSS.some((rule) =>
+			rule.includes(".winupdate-ext-pane :not(.winupdate-ext-mount):not(.winupdate-ext-mount *)")
+		),
+		"a depth-independent hide rule must exist"
+	)
+	// the teleported UI itself must stay exempt
+	assert.ok(
+		WINUPDATE_PANE_HIDE_CSS.every(
+			(rule) => !rule.includes(".winupdate-ext-mount{display:none")
+		),
+		"the mount itself must never be hidden"
+	)
 })

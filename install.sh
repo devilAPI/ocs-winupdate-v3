@@ -88,6 +88,12 @@
 #             (on 2, the coordinated snapshot recovery runs: DB state, then
 #             files, then verification; the backup is always kept)
 #
+#             A restart that cannot be performed or verified does NOT fail
+#             the install: the completed install is kept, a manual-restart
+#             ACTION REQUIRED note is printed and the exit code stays 0.
+#             (SysV-generated units like Debian's uwsgi wrapper never expose
+#             a MainPID; their stable active state is accepted as success.)
+#
 set -euo pipefail
 
 # Probes must never write bytecode caches into the OCS installation
@@ -464,12 +470,29 @@ wait_for_runserver() {  # wait_for_runserver [old-pid-list]
 }
 
 wait_for_unit() {  # wait_for_unit <unit> [old-main-pid]
-    local unit="$1" old="${2:-}" stable=0 i active main
+    # Units that expose no main PID are legitimate: Debian's SysV generator
+    # produces Type=forking units with GuessMainPID=no and RemainAfterExit=yes
+    # (e.g. the uwsgi SysV wrapper), so MainPID is 0 before AND after a
+    # successful restart. For those, a stable "active" state is the only
+    # available signal and must be accepted. Units that DO expose a main PID
+    # (native systemd services, runserver wrappers) still require a NEW pid.
+    local unit="$1" old="${2:-}" stable=0 i active main utype
+    utype="$(timeout 30 systemctl show "$unit" -p Type --value 2>/dev/null || true)"
     for i in $(seq 1 15); do
         active=0; main=""
         timeout 30 systemctl is-active --quiet "$unit" 2>/dev/null && active=1
         main="$(timeout 30 systemctl show "$unit" -p MainPID --value 2>/dev/null || true)"
-        if [ "$active" -eq 1 ] && [ -n "$main" ] && [ "$main" != 0 ] && { [ -z "$old" ] || [ "$main" != "$old" ]; }; then
+        if [ "$active" -ne 1 ]; then
+            stable=0
+        elif [ -n "$main" ] && [ "$main" != 0 ]; then
+            if [ -z "$old" ] || [ "$main" != "$old" ]; then
+                stable=$((stable + 1)); [ "$stable" -ge 3 ] && return 0
+            else
+                stable=0
+            fi
+        elif [ "$utype" = "forking" ] || [ "$utype" = "oneshot" ]; then
+            # no main PID at all (before and after): accept the stable
+            # active state - there is no stronger signal for this unit type
             stable=$((stable + 1)); [ "$stable" -ge 3 ] && return 0
         else
             stable=0
@@ -573,19 +596,43 @@ list_owned_units() {
 }
 
 # --- app server restart (explicit --restart only, verified ownership)
+# A restart failure is NOT an install failure: the files, migrations, registry
+# and setup steps completed and are verified afterwards. The extension simply
+# is not reloaded until an operator restarts the app server. Rolling back a
+# good install because its reload could not be confirmed (e.g. a SysV unit
+# whose MainPID cannot be checked) destroys working state for no benefit.
+RESTART_FAILED=0
+restart_failed() {  # restart_failed <message>
+    RESTART_FAILED=1
+    warn "restart could not be confirmed: $1"
+    warn "the WinUpdate install itself COMPLETED; the app server just could not be reloaded/verified."
+    print_manual_restart_note
+    return 0
+}
+
 restart_app_server() {
     # Explicit unit takes precedence and is never guessed from a name pattern.
     if [ -n "$OPT_SYSTEMD_UNIT" ]; then
-        systemd_unit_owned "$OPT_SYSTEMD_UNIT" || die "systemd unit $OPT_SYSTEMD_UNIT is not verifiably owned by $BACKEND_DIR"
+        if ! systemd_unit_owned "$OPT_SYSTEMD_UNIT"; then
+            restart_failed "systemd unit $OPT_SYSTEMD_UNIT is not verifiably owned by $BACKEND_DIR"
+            return 0
+        fi
         local old_main=""
         old_main="$(timeout 30 systemctl show "$OPT_SYSTEMD_UNIT" -p MainPID --value 2>/dev/null || true)"
         log "Restarting verified systemd unit $OPT_SYSTEMD_UNIT"
         if [ "$DRY_RUN" -eq 0 ]; then
-            run timeout 30 systemctl restart "$OPT_SYSTEMD_UNIT"
-            wait_for_unit "$OPT_SYSTEMD_UNIT" "$old_main" || die "systemd unit did not return with a new MainPID"
-            ok "systemd unit restarted with a new MainPID and stayed active"
+            if ! run timeout 30 systemctl restart "$OPT_SYSTEMD_UNIT"; then
+                restart_failed "systemctl restart $OPT_SYSTEMD_UNIT failed"
+                return 0
+            fi
+            if wait_for_unit "$OPT_SYSTEMD_UNIT" "$old_main"; then
+                ok "systemd unit restarted and stayed active"
+                RESTART_DONE=1
+            else
+                restart_failed "unit $OPT_SYSTEMD_UNIT did not return (and stay) active"
+                return 0
+            fi
         fi
-        RESTART_DONE=1
         return
     fi
 
@@ -604,21 +651,29 @@ restart_app_server() {
             [ -n "$unit" ] && units+=("$unit")
         done < <(list_owned_units)
         if [ "${#units[@]}" -eq 0 ]; then
-            die "no verified runserver and no verifiable systemd unit for $BACKEND_DIR; pass --restart-unit <unit> or restart manually"
+            restart_failed "no verified runserver and no verifiable systemd unit for $BACKEND_DIR (pass --restart-unit <unit> next time)"
+            return 0
         fi
         log "Restarting verified systemd unit(s) for $BACKEND_DIR: ${units[*]}"
         if [ "$DRY_RUN" -eq 0 ]; then
             for unit in "${units[@]}"; do
                 # re-verify immediately before every restart
-                systemd_unit_owned "$unit" \
-                    || die "unit $unit no longer verifiably belongs to $BACKEND_DIR"
+                if ! systemd_unit_owned "$unit"; then
+                    restart_failed "unit $unit no longer verifiably belongs to $BACKEND_DIR"
+                    return 0
+                fi
                 old_main="$(timeout 30 systemctl show "$unit" -p MainPID --value 2>/dev/null || true)"
-                run timeout 30 systemctl restart "$unit"
-                wait_for_unit "$unit" "$old_main" \
-                    || die "unit $unit did not return active with a new MainPID"
+                if ! run timeout 30 systemctl restart "$unit"; then
+                    restart_failed "systemctl restart $unit failed"
+                    return 0
+                fi
+                if ! wait_for_unit "$unit" "$old_main"; then
+                    restart_failed "unit $unit did not return (and stay) active"
+                    return 0
+                fi
                 RESTART_UNIT="${RESTART_UNIT:+$RESTART_UNIT }$unit"
             done
-            ok "verified unit(s) restarted with new MainPID(s) and stayed active"
+            ok "verified unit(s) restarted and stayed active"
         fi
         RESTART_DONE=1
         RESTART_METHOD="systemd"
@@ -732,12 +787,19 @@ local_prompt_restart() {
         y|Y|yes|YES|Yes)
             for unit in "${units[@]}"; do
                 # re-verify immediately before every restart
-                systemd_unit_owned "$unit" \
-                    || die "unit $unit no longer verifiably belongs to $BACKEND_DIR"
+                if ! systemd_unit_owned "$unit"; then
+                    restart_failed "unit $unit no longer verifiably belongs to $BACKEND_DIR"
+                    return 0
+                fi
                 old_main="$(timeout 30 systemctl show "$unit" -p MainPID --value 2>/dev/null || true)"
-                run timeout 30 systemctl restart "$unit"
-                wait_for_unit "$unit" "$old_main" \
-                    || die "unit $unit did not return active with a new MainPID"
+                if ! run timeout 30 systemctl restart "$unit"; then
+                    restart_failed "systemctl restart $unit failed"
+                    return 0
+                fi
+                if ! wait_for_unit "$unit" "$old_main"; then
+                    restart_failed "unit $unit did not return (and stay) active"
+                    return 0
+                fi
                 # recovery support: the exact restarted targets are recorded
                 RESTART_DONE=1
                 RESTART_METHOD="systemd"
@@ -1611,7 +1673,12 @@ fi
 ok "verified: registry enabled + marker present + migrations match deployed code"
 
 echo
-ok "WinUpdate installation steps completed; verify runtime health before production use."
+if [ "$RESTART_FAILED" -eq 1 ]; then
+    warn "ACTION REQUIRED: the app server was NOT (verifiably) reloaded - the new"
+    warn "routes (including the actions API) only appear after a manual restart."
+else
+    ok "WinUpdate installation steps completed; verify runtime health before production use."
+fi
 echo "    Windows agents report on their next inventory cycle."
 if [ -n "$FRONTEND_TARGET" ]; then
     echo "    Console: menu entry 'Windows Update' (reload the console page)."

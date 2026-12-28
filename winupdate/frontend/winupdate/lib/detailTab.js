@@ -320,17 +320,35 @@ export function createDetailTabInterceptor({
 	return { onRequest, onResponse }
 }
 
+// The pane-hide rules (see installStyle below). Exported for the regression
+// test: the fallback alert must be hidden at ANY wrapper depth, not only as
+// a direct pane child (production builds nest it: pane > div > .row > .col).
+export const WINUPDATE_PANE_HIDE_CSS = [
+	// fast path: the dev console structure (direct children)
+	".winupdate-ext-pane > *:not(.winupdate-ext-mount){display:none !important;}",
+	// depth-independent: any descendant outside the teleported UI
+	".winupdate-ext-pane :not(.winupdate-ext-mount):not(.winupdate-ext-mount *){display:none !important;}",
+]
+
 // Hide the "no inventory" fallback core renders inside our empty synthetic
 // category; the teleported UI is the pane's only visible content. The rule
 // is inert until a pane carries the winupdate-ext-pane class, and that class
 // is only added after fail-closed unique identification (lib/assetTab.js).
+//
+// Two rules, because the core's wrapper depth is not stable: in the dev
+// console the fallback alert sits in a DIRECT child of the pane, but other
+// builds (built SPA / different bootstrap-vue output) nest it deeper
+// (pane > div > .row > .col > .alert). The descendant rule hides EVERY
+// descendant of the pane that is not part of the teleported UI, at any
+// depth; the mount subtree stays visible because it matches
+// ":not(.winupdate-ext-mount *)". :not() with complex selectors is
+// supported by every browser this console requires.
 function installStyle() {
 	if (typeof document === "undefined") return
 	if (document.getElementById("winupdate-ext-style")) return
 	const style = document.createElement("style")
 	style.id = "winupdate-ext-style"
-	style.textContent =
-		".winupdate-ext-pane > *:not(.winupdate-ext-mount){display:none !important;}"
+	style.textContent = WINUPDATE_PANE_HIDE_CSS.join("\n")
 	document.head.appendChild(style)
 }
 
