@@ -12,7 +12,7 @@ state — as a native Django + DRF + Vue extension, without core modifications.
 [![License: GPLv2](https://img.shields.io/badge/license-GPLv2-green)](LICENSE)
 [![Backend](https://img.shields.io/badge/backend-Django%20%2B%20DRF-092e20)](https://www.django.com/)
 [![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](https://vuejs.org/)
-[![Tests](https://img.shields.io/badge/tests-127%20backend%20%2B%20110%20frontend%20%2B%2093%20installer-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-128%20backend%20%2B%20110%20frontend%20%2B%2093%20installer-brightgreen)](#testing)
 
 *Django + DRF backend · Vue 3 console module · PowerShell collector · zero core modifications*
 
@@ -242,7 +242,7 @@ database rather than inferred from SQLite.
 ## Testing
 
 ```bash
-# Backend: 127 tests (run in an isolated OCS environment)
+# Backend: 128 tests (run in an isolated OCS environment)
 python -m pytest extensions/winupdate -q
 
 # Frontend: 110 tests
@@ -332,6 +332,7 @@ worker-claim and export architecture.
 | `v1.0.6` | Stable core-rendered asset tab |
 | `v1.1.0` | Complete-report upserts, hourly worker, server-side tables/exports, race fixes, measured scaling and hardened recovery |
 | `v1.1.1` | Whole-repo review fixes: asset-tab permission gating, base/categories response-order race, single-pass worker candidates, scheduler-row preservation, CSV `-` policy, locale retry |
+| `v1.2.0` | Dashboard redesign + Top 10 missing updates chart; installer: apt/distro layout support (env-file, distro venvs, built-SPA console), verified restart prompt + uwsgi/gunicorn unit detection, route smoke check |
 
 ## Project layout
 
