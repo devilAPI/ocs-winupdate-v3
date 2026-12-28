@@ -112,6 +112,8 @@ echo "$help_out" | grep -q -- "--restart-unit" \
     && ok "T1.7 usage documents --restart-unit" || bad "T1.7 usage documents --restart-unit"
 echo "$help_out" | grep -q -- "--yes" \
     && ok "T1.8 usage documents --yes" || bad "T1.8 usage documents --yes"
+echo "$help_out" | grep -q -- "--probe-unit" \
+    && ok "T1.9 usage documents --probe-unit" || bad "T1.9 usage documents --probe-unit"
 
 # ===========================================================================
 # T5 — fake-layout writer-fencing attestation tests. Minimal fake OCS
@@ -229,6 +231,35 @@ EOF
         ok "T5.11 --console accepts the extensions folder itself"
     else
         bad "T5.11 --console accepts the extensions folder itself (rc=$rc: $(echo "$out" | tail -3))"
+    fi
+
+    # T5.14-16: uwsgi-style ownership - the backend/venv reference lives in
+    # a config file (--ini), not in the unit properties themselves
+    eval "$(sed -n '/^_exec_config_refs()/,/^}/p' "$INSTALL_SH"; \
+            sed -n '/^unit_owned_by_refs()/,/^}/p' "$INSTALL_SH")"
+    BACKEND_DIR="$FAKE/backend"; PY="$FAKE_VENV_PY"
+    mkdir -p "$FAKE/uwsgi" "$FAKE/emperor"
+    printf 'chdir = %s\nwsgi-file = %s/ocsinventory_backend/wsgi.py\n' \
+        "$FAKE/backend" "$FAKE/backend" > "$FAKE/uwsgi/ocs.ini"
+    refs="$(_exec_config_refs "/usr/bin/uwsgi --ini $FAKE/uwsgi/ocs.ini")"
+    if unit_owned_by_refs "uwsgi $refs"; then
+        ok "T5.14 uwsgi --ini with backend chdir is detected as owned"
+    else
+        bad "T5.14 uwsgi --ini with backend chdir is detected as owned"
+    fi
+    printf 'virtualenv = %s\n' "$FAKE/venv" > "$FAKE/emperor/ocs.ini"
+    refs="$(_exec_config_refs "/usr/bin/uwsgi --emperor $FAKE/emperor")"
+    if unit_owned_by_refs "uwsgi $refs"; then
+        ok "T5.15 uwsgi emperor directory with venv ini is detected as owned"
+    else
+        bad "T5.15 uwsgi emperor directory with venv ini is detected as owned"
+    fi
+    mkdir -p "$FAKE/other"; printf 'socket = /tmp/x.sock\n' > "$FAKE/other/x.ini"
+    refs="$(_exec_config_refs "/usr/bin/uwsgi --ini $FAKE/other/x.ini")"
+    if unit_owned_by_refs "uwsgi $refs"; then
+        bad "T5.16 a config referencing neither backend nor venv is NOT owned"
+    else
+        ok "T5.16 a config referencing neither backend nor venv is NOT owned"
     fi
 
     # T5.13: the --yes flag is accepted (unattended run)

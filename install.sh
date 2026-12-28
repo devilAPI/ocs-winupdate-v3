@@ -51,6 +51,10 @@
 #   --restart-unit UNIT  restart exactly this systemd unit after install
 #                      (ownership-verified like --systemd-unit; unattended-safe:
 #                       this is the only automatic restart in --yes runs)
+#   --probe-unit UNIT  diagnostic: print whether UNIT is verifiably owned by
+#                      this backend and which source matched (ExecStart,
+#                      WorkingDirectory, Environment or a referenced config
+#                      file such as a uwsgi ini); changes nothing, exit 0/1
 #   --yes              unattended run: never prompt, and never restart anything
 #                      that was not explicitly requested via --restart /
 #                      --restart-unit                     [$OCS_YES=1]
@@ -115,6 +119,7 @@ OPT_PYTHON="${OCS_PYTHON:-}"
 OPT_EXTDIR=""
 OPT_SYSTEMD_UNIT="${OCS_SYSTEMD_UNIT:-}"
 OPT_RESTART_UNIT="${OCS_RESTART_UNIT:-}"
+OPT_PROBE_UNIT="${OCS_PROBE_UNIT:-}"
 OPT_ENV_FILE="${OCS_ENV_FILE:-}"
 # Writer-fencing attestation for upgrades (flag or environment).
 MAINTENANCE_CONFIRMED="${OCS_MAINTENANCE_CONFIRMED:-}"
@@ -133,6 +138,7 @@ while [ $# -gt 0 ]; do
         --extensions-dir) OPT_EXTDIR="$2"; shift 2 ;;
         --systemd-unit)  OPT_SYSTEMD_UNIT="$2"; shift 2 ;;
         --restart-unit)  OPT_RESTART_UNIT="$2"; shift 2 ;;
+        --probe-unit)    OPT_PROBE_UNIT="$2"; shift 2 ;;
         --yes)           YES_FLAG=1; shift ;;
         --env-file)      OPT_ENV_FILE="$2"; shift 2 ;;
         --maintenance-confirmed) MAINTENANCE_CONFIRMED=1; shift ;;
@@ -462,19 +468,44 @@ wait_for_unit() {  # wait_for_unit <unit> [old-main-pid]
     return 1
 }
 
-systemd_unit_owned() {  # prove the unit belongs to this backend
-    # Ownership = ExecStart, WorkingDirectory or Environment references this
-    # backend ($BACKEND_DIR) or its specific venv (the parent of the
-    # interpreter's bin dir). This covers runserver/manage.py units AND WSGI
-    # servers (uwsgi, gunicorn) that run from the backend's venv or with a
-    # backend WorkingDirectory/Environment. Units whose properties reference
-    # neither are never touched.
-    local unit="$1" show exec_start work_dir environment refs venv_root
-    show="$(timeout 30 systemctl show "$unit" -p ExecStart -p WorkingDirectory -p Environment --no-legend 2>/dev/null)" || return 1
-    exec_start="$(echo "$show" | sed -n 's/^ExecStart=//p' | head -1)"
-    work_dir="$(echo "$show" | sed -n 's/^WorkingDirectory=//p' | head -1)"
-    environment="$(echo "$show" | sed -n 's/^Environment=//p' | tr '\n' ' ')"
-    refs="$exec_start $work_dir $environment"
+# Follow config-file arguments in a systemd ExecStart line: uwsgi
+# (--ini/--xml/--yaml/--json, also as separate tokens), gunicorn and friends
+# point at config files whose CONTENT references the backend/venv
+# (uwsgi ini: chdir=/..., virtualenv=/..., wsgi-file=/...). Directories are
+# scanned shallowly (uwsgi emperor / apps-enabled). Everything is size-bounded.
+_exec_config_refs() {  # _exec_config_refs <execstart-line> -> prints content
+    local exec_start="$1" token path file
+    printf '%s\n' "$exec_start" | tr ' ' '\n' | while IFS= read -r token; do
+        case "$token" in
+            --ini=*|--xml=*|--yaml=*|--yml=*|--json=*|--config=*|--conf=*)
+                path="${token#*=}" ;;
+            --ini|--xml|--yaml|--yml|--json|--config|--conf)
+                read -r path || continue ;;
+            /*) path="$token" ;;
+            *) continue ;;
+        esac
+        case "$path" in
+            /*) ;;
+            *) continue ;;
+        esac
+        if [ -f "$path" ] && [ -r "$path" ]; then
+            head -c 262144 "$path" 2>/dev/null
+            printf '\n'
+        elif [ -d "$path" ] && [ -x "$path" ]; then
+            # emperor/app directory: read its (bounded) config files
+            for file in "$path"/*.ini "$path"/*.json "$path"/*.xml "$path"/*.yaml "$path"/*.yml; do
+                [ -f "$file" ] && [ -r "$file" ] || continue
+                head -c 262144 "$file" 2>/dev/null
+                printf '\n'
+            done
+        fi
+    done
+    return 0
+}
+
+# Pure ownership decision on a combined references string.
+unit_owned_by_refs() {  # unit_owned_by_refs <refs>
+    local refs="$1" venv_root
     [ -n "${refs// /}" ] || return 1
     venv_root="$(dirname "$(dirname "$PY")")"
     case "$refs" in
@@ -482,6 +513,23 @@ systemd_unit_owned() {  # prove the unit belongs to this backend
         *"$venv_root"*) return 0 ;;
         *) return 1 ;;
     esac
+}
+
+systemd_unit_owned() {  # prove the unit belongs to this backend
+    # Ownership = ExecStart, WorkingDirectory or Environment references this
+    # backend ($BACKEND_DIR) or its specific venv (the parent of the
+    # interpreter's bin dir) - OR a config file referenced by ExecStart does
+    # (uwsgi ini: chdir=/..., virtualenv=/...). This covers runserver/
+    # manage.py units AND WSGI servers (uwsgi, gunicorn). Units whose
+    # properties reference neither are never touched.
+    local unit="$1" show exec_start work_dir environment refs
+    show="$(timeout 30 systemctl show "$unit" -p ExecStart -p WorkingDirectory -p Environment --no-legend 2>/dev/null)" || return 1
+    exec_start="$(echo "$show" | sed -n 's/^ExecStart=//p' | head -1)"
+    work_dir="$(echo "$show" | sed -n 's/^WorkingDirectory=//p' | head -1)"
+    environment="$(echo "$show" | sed -n 's/^Environment=//p' | tr '\n' ' ')"
+    refs="$exec_start $work_dir $environment
+$(_exec_config_refs "$exec_start" 2>/dev/null)"
+    unit_owned_by_refs "$refs"
 }
 
 # All RUNNING services that verifiably belong to this backend, one per line.
@@ -517,7 +565,38 @@ restart_app_server() {
     local -a pids=()
     local pid
     for pid in $(matching_runserver_pids); do pids+=("$pid"); done
-    [ "${#pids[@]}" -gt 0 ] || die "no verified runserver for $BACKEND_DIR; pass a verified --systemd-unit or restart manually"
+    if [ "${#pids[@]}" -eq 0 ]; then
+        # No dev runserver: production layouts (uwsgi/gunicorn under systemd)
+        # are restarted through their VERIFIED units - the same ownership rule
+        # as the interactive prompt (ExecStart/WorkingDirectory/Environment
+        # must reference this backend or its venv). Nothing unverified is
+        # ever touched.
+        local -a units=()
+        local unit old_main
+        while IFS= read -r unit; do
+            [ -n "$unit" ] && units+=("$unit")
+        done < <(list_owned_units)
+        if [ "${#units[@]}" -eq 0 ]; then
+            die "no verified runserver and no verifiable systemd unit for $BACKEND_DIR; pass --restart-unit <unit> or restart manually"
+        fi
+        log "Restarting verified systemd unit(s) for $BACKEND_DIR: ${units[*]}"
+        if [ "$DRY_RUN" -eq 0 ]; then
+            for unit in "${units[@]}"; do
+                # re-verify immediately before every restart
+                systemd_unit_owned "$unit" \
+                    || die "unit $unit no longer verifiably belongs to $BACKEND_DIR"
+                old_main="$(timeout 30 systemctl show "$unit" -p MainPID --value 2>/dev/null || true)"
+                run timeout 30 systemctl restart "$unit"
+                wait_for_unit "$unit" "$old_main" \
+                    || die "unit $unit did not return active with a new MainPID"
+                RESTART_UNIT="${RESTART_UNIT:+$RESTART_UNIT }$unit"
+            done
+            ok "verified unit(s) restarted with new MainPID(s) and stayed active"
+        fi
+        RESTART_DONE=1
+        RESTART_METHOD="systemd"
+        return
+    fi
     runserver_argv "${pids[0]}" || die "could not read verified runserver argv"
     local -a argv=("${RUNSERVER_ARGV[@]}")
     RUNSERVER_OLD_STARTS=""
@@ -1045,6 +1124,29 @@ fi
 # that final symlink would escape the venv and lose its Django/DB environment.
 PY="$(command -v "$PY")" || die "could not resolve the selected python interpreter"
 ok "python:  $PY ($("$PY" -c 'import django; print("Django", django.get_version())' 2>/dev/null || echo "django import failed"))"
+
+# --- diagnostic: --probe-unit (changes nothing, exit 0 when owned) -------
+if [ -n "$OPT_PROBE_UNIT" ]; then
+    show="$(timeout 30 systemctl show "$OPT_PROBE_UNIT" -p ExecStart -p WorkingDirectory -p Environment --no-legend 2>/dev/null)" \
+        || { echo "FAIL could not query unit $OPT_PROBE_UNIT" >&2; exit 1; }
+    _exec_start="$(echo "$show" | sed -n 's/^ExecStart=//p' | head -1)"
+    _work_dir="$(echo "$show" | sed -n 's/^WorkingDirectory=//p' | head -1)"
+    _environment="$(echo "$show" | sed -n 's/^Environment=//p' | tr '\n' ' ')"
+    _config_refs="$(_exec_config_refs "$_exec_start" 2>/dev/null)"
+    _venv_root="$(dirname "$(dirname "$PY")")"
+    for _src in "ExecStart:$_exec_start" "WorkingDirectory:$_work_dir" \
+                "Environment:$_environment" "ConfigFile:$_config_refs"; do
+        _label="${_src%%:*}"; _value="${_src#*:}"
+        case "$_value" in
+            *"$_venv_root"*) ok "probe: matched $_label against the backend venv ($_venv_root)"; exit 0 ;;
+        esac
+        case "$_value" in
+            *"$BACKEND_DIR"*) ok "probe: matched $_label against the backend dir ($BACKEND_DIR)"; exit 0 ;;
+        esac
+    done
+    echo "probe: unit $OPT_PROBE_UNIT is NOT verifiably owned by $BACKEND_DIR (no ExecStart/WorkingDirectory/Environment/config-file reference to the backend or its venv)" >&2
+    exit 1
+fi
 
 export WINUPDATE_BACKEND_DIR="$BACKEND_DIR"
 if [ -n "$OPT_EXTDIR" ]; then
