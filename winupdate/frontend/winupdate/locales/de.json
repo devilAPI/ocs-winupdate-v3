@@ -2,7 +2,6 @@
   "winupdate": {
     "menu_title": "Windows Update",
     "page_title": "Windows Update",
-    "page_subtitle": "Windows-Update-Inventar: Verlauf, Ergebnis-Codes, Scan-Status",
     "tab_dashboard": "Übersicht",
     "tab_machines": "Maschinen",
     "tab_history": "Update-Verlauf",

@@ -2,7 +2,6 @@
   "winupdate": {
     "menu_title": "Windows Update",
     "page_title": "Windows Update",
-    "page_subtitle": "Inventaire Windows Update : historique, codes résultat, état des analyses",
     "tab_dashboard": "Tableau de bord",
     "tab_machines": "Machines",
     "tab_history": "Historique des mises à jour",

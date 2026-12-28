@@ -2,7 +2,6 @@
   "winupdate": {
     "menu_title": "Windows Update",
     "page_title": "Windows Update",
-    "page_subtitle": "Windows Update inventory: history, result codes, scan state",
     "tab_dashboard": "Dashboard",
     "tab_machines": "Machines",
     "tab_history": "Update history",

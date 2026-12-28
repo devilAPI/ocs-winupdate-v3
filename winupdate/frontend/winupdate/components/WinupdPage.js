@@ -119,7 +119,6 @@ export async function createComponent(api) {
 					<Loader v-if="permissionsLoading" />
 					<Alert v-else-if="errored" variant="danger" :message="errormsg" />
 					<template v-else-if="canView">
-						<p class="text-muted">{{ $t('winupdate.page_subtitle') }}</p>
 						<ul class="nav nav-tabs mb-3">
 							<li v-for="tab in visibleTabs" :key="tab.key" class="nav-item">
 								<a
