@@ -511,22 +511,20 @@ _exec_config_refs() {  # _exec_config_refs <execstart-line> -> prints content
             done
         fi
     done
-    # Debian-style uwsgi units reference /etc/uwsgi with %i placeholders
-    # (uwsgi@instance template); the referenced path does not exist for the
-    # bare unit. When ExecStart is uwsgi and mentions /etc/uwsgi, scan the
-    # standard app directory - the ini CONTENT still carries the ownership
-    # proof (chdir/virtualenv referencing this backend or its venv).
+    # Debian uwsgi: whether the unit is a uwsgi@instance template (--ini
+    # /etc/uwsgi/apps-enabled/%i.ini) or the SysV wrapper (/etc/init.d/uwsgi
+    # start, which references nothing), the backend/venv reference lives in
+    # /etc/uwsgi/apps-enabled/*.ini. Scan the app directory whenever ExecStart
+    # mentions uwsgi - the ini CONTENT still carries the ownership proof
+    # (chdir/virtualenv referencing this backend or its venv), so nothing
+    # unverified is ever matched.
     case "$exec_start" in
         *uwsgi*)
-            case "$exec_start" in
-                */etc/uwsgi*|*%i*|*%I*)
-                    for file in /etc/uwsgi/apps-enabled/*.ini; do
-                        [ -f "$file" ] && [ -r "$file" ] || continue
-                        head -c 262144 "$file" 2>/dev/null
-                        printf '\n'
-                    done
-                    ;;
-            esac
+            for file in /etc/uwsgi/apps-enabled/*.ini; do
+                [ -f "$file" ] && [ -r "$file" ] || continue
+                head -c 262144 "$file" 2>/dev/null
+                printf '\n'
+            done
             ;;
     esac
     return 0
