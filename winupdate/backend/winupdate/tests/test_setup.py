@@ -173,7 +173,9 @@ def test_setup_rolls_back_everything_on_failure(win_template, monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("scheduler table unavailable")
 
-    monkeypatch.setattr(Scheduler.objects, "update_or_create", boom)
+    # _ensure_scheduler creates the row on first run (schedule fields are
+    # only set on create); a failure there must roll back the whole setup.
+    monkeypatch.setattr(Scheduler.objects, "create", boom)
     with pytest.raises(RuntimeError):
         call_command("winupdate_setup")
     assert not Section.objects.filter(name=SECTION_NAME).exists()
