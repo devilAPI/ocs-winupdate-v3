@@ -24,8 +24,13 @@ from .models import KIND_INSTALL, KIND_SCAN, WinupdAction
 
 logger = logging.getLogger("extensions.winupdate")
 
-# Stage directory on the Windows agent: the extension's own namespace.
-WINUPD_STAGE_DIR = r"C:\ProgramData\OCSInventory\winupdate"
+# Stage directory on the Windows agent. The core agent's STORE action does
+# NOT create the target directory, so the script must be staged into the
+# OCS agent's own data directory (always present on a reporting Windows
+# machine). Namespace safety comes from the file name: winupd-action.ps1
+# is exclusively ours. The script itself creates and uses the extension's
+# own C:\ProgramData\OCSInventory\winupdate folder for its logs.
+WINUPD_STAGE_DIR = r"C:\ProgramData\OCSInventory"
 ACTION_SCRIPT_NAME = "winupd-action.ps1"
 # Owns every Package this extension creates; the ownership re-check on
 # delete relies on it.

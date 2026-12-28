@@ -52,6 +52,22 @@ test("no category.* locale overrides remain", () => {
 	}
 })
 
+test("every locale file has exactly one top-level namespace: winupdate", () => {
+	// regression guard: a locale writer once added new keys as siblings of
+	// the winupdate namespace, which mergeI18n happily merged at the top
+	// level while every $t("winupdate.*") lookup missed them
+	for (const loc of locales) {
+		const data = JSON.parse(readFileSync(new URL(`../locales/${loc}.json`, import.meta.url), "utf8"))
+		assert.deepEqual(
+			Object.keys(data),
+			["winupdate"],
+			`${loc}.json must contain only the winupdate namespace`
+		)
+		assert.ok("tab_actions" in data.winupdate, `${loc}.json misses winupdate.tab_actions`)
+		assert.ok("action_trigger" in data.winupdate, `${loc}.json misses winupdate.action_trigger`)
+	}
+})
+
 test("required keys exist in every locale", () => {
 	for (const loc of locales) {
 		for (const required of [

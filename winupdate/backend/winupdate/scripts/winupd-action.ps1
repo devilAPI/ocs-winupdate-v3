@@ -44,7 +44,19 @@ try {
     $searcher = $session.CreateUpdateSearcher()
     # Online search against the configured Windows Update service.
     Write-Log "searching for applicable updates (online)..."
-    $searchResult = $searcher.Search("IsInstalled=0 and IsHidden=0")
+    try {
+        $searchResult = $searcher.Search("IsInstalled=0 and IsHidden=0")
+    }
+    catch {
+        # 0x8024402C (WU_E_PT_NO_CONFIG): no update service is registered
+        # (common on freshly imaged machines where WU never ran). Register
+        # the default Windows Update service and retry once.
+        if (($_.Exception.HResult -band 0xFFFFFFFF) -ne 0x8024402C) { throw }
+        Write-Log "no update service registered (0x8024402C); registering Windows Update service and retrying..."
+        $serviceManager = New-Object -ComObject Microsoft.Update.ServiceManager
+        [void]$serviceManager.AddService2("7971f918-a847-4430-9279-4a52d1efe18d", 7, "")
+        $searchResult = $searcher.Search("IsInstalled=0 and IsHidden=0")
+    }
     Write-Log ("search complete: {0} applicable update(s)" -f $searchResult.Updates.Count)
 
     # Optional KB filter.
