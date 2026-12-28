@@ -557,12 +557,21 @@ _exec_config_refs() {  # _exec_config_refs <execstart-line> -> prints content
 unit_owned_by_refs() {  # unit_owned_by_refs <refs>
     local refs="$1" venv_root
     [ -n "${refs// /}" ] || return 1
-    venv_root="$(dirname "$(dirname "$PY")")"
     case "$refs" in
         *"$BACKEND_DIR"*) return 0 ;;
-        *"$venv_root"*) return 0 ;;
-        *) return 1 ;;
     esac
+    # The venv match only applies when $PY really lives in a virtualenv.
+    # For a SYSTEM python (/usr/bin/python3) the derived root would be /usr
+    # and would match nearly every unit on the box (docker, ssh, ...) - a
+    # system interpreter can never prove ownership. pyvenv.cfg is the
+    # documented venv marker (venv creation writes it into the venv root).
+    venv_root="$(dirname "$(dirname "$PY")")"
+    if [ -n "$PY" ] && [ -f "$venv_root/pyvenv.cfg" ]; then
+        case "$refs" in
+            *"$venv_root"*) return 0 ;;
+        esac
+    fi
+    return 1
 }
 
 systemd_unit_owned() {  # prove the unit belongs to this backend
@@ -782,7 +791,9 @@ local_prompt_restart() {
     echo "The following systemd units verifiably belong to this backend:"
     printf '  - %s\n' "${units[@]}"
     printf 'Restart these services now so the new code is loaded? [y/N] '
-    read -r answer
+    # -t: a held-open stdin (pipes, automation, CI) must never hang the
+    # installer; after 60s without input the safe default (no restart) wins.
+    read -t 60 -r answer || answer=""
     case "$answer" in
         y|Y|yes|YES|Yes)
             for unit in "${units[@]}"; do

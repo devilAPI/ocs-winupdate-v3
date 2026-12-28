@@ -323,17 +323,23 @@ export function createDetailTabInterceptor({
 // The pane-hide rules (see installStyle below). Exported for the regression
 // test: the fallback alert must be hidden at ANY wrapper depth, not only as
 // a direct pane child (production builds nest it: pane > div > .row > .col).
+// The rules key on the DATA ATTRIBUTE, not the class: the b-tab pane's
+// class attribute is managed by bootstrap-vue and rewritten on every Vue
+// patch, which silently removes a class added by the extension (observed
+// in production: the "No inventory data available" alert reappeared).
+// Custom data attributes survive Vue patches, and the attribute is only
+// set after fail-closed unique identification (lib/assetTab.js).
 export const WINUPDATE_PANE_HIDE_CSS = [
 	// fast path: the dev console structure (direct children)
-	".winupdate-ext-pane > *:not(.winupdate-ext-mount){display:none !important;}",
+	'[data-winupdate-pane] > *:not(.winupdate-ext-mount){display:none !important;}',
 	// depth-independent: any descendant outside the teleported UI
-	".winupdate-ext-pane :not(.winupdate-ext-mount):not(.winupdate-ext-mount *){display:none !important;}",
+	'[data-winupdate-pane] :not(.winupdate-ext-mount):not(.winupdate-ext-mount *){display:none !important;}',
 ]
 
 // Hide the "no inventory" fallback core renders inside our empty synthetic
-// category; the teleported UI is the pane's only visible content. The rule
-// is inert until a pane carries the winupdate-ext-pane class, and that class
-// is only added after fail-closed unique identification (lib/assetTab.js).
+// category; the teleported UI is the pane's only visible content. The rules
+// are inert until a pane carries the data-winupdate-pane attribute, which is
+// only set after fail-closed unique identification (lib/assetTab.js).
 //
 // Two rules, because the core's wrapper depth is not stable: in the dev
 // console the fallback alert sits in a DIRECT child of the pane, but other

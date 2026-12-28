@@ -14,7 +14,7 @@ core modifications.
 [![License: GPLv2](https://img.shields.io/badge/license-GPLv2-green)](LICENSE)
 [![Backend](https://img.shields.io/badge/backend-Django%20%2B%20DRF-092e20)](https://www.django.com/)
 [![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](https://vuejs.org/)
-[![Tests](https://img.shields.io/badge/tests-149%20backend%20%2B%20120%20frontend%20%2B%2093%20installer-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-149%20backend%20%2B%20121%20frontend%20%2B%2099%20installer-brightgreen)](#testing)
 
 *Django + DRF backend · Vue 3 console module · PowerShell collector · zero core modifications*
 
@@ -353,6 +353,7 @@ worker-claim and export architecture.
 | `v1.1.1` | Whole-repo review fixes: asset-tab permission gating, base/categories response-order race, single-pass worker candidates, scheduler-row preservation, CSV `-` policy, locale retry |
 | `v1.2.0` | Dashboard redesign + Top 10 missing updates chart; installer: apt/distro layout support (env-file, distro venvs, built-SPA console), verified restart prompt + uwsgi/gunicorn unit detection, route smoke check |
 | `v1.3.0` | On-demand actions: scan/install selected machines via core deployment packages (new Actions tab, `WinupdAction` model + throttled action API, `winupd-action.ps1` runner, update-notice banner on the dashboard) |
+| `v1.3.1` | Installer hardening: restarts that cannot be performed/verified no longer roll back a completed install (SysV/forking units like the Debian uwsgi wrapper are accepted); deterministic snapshot ordering (no more false "content differs" in recovery) + JSON-column snapshot support; systemd unit ownership no longer overmatches `/usr` units on system-python backends; bounded interactive restart prompt. Frontend: the core "No inventory data available" fallback is hidden in the asset tab at any wrapper depth (Vue rewrites the pane class; the rule now keys on the data attribute) |
 
 ## Project layout
 

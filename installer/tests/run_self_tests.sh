@@ -187,6 +187,9 @@ EOF
     # The installer must preserve that path, not readlink -f it into the system
     # installation and silently lose the venv's packages/environment.
     mkdir -p "$FAKE/venv/bin"
+    # pyvenv.cfg: every real virtualenv has it; unit ownership requires it
+    # to distinguish a venv from a system interpreter (see T3.44)
+    printf 'home = /usr/bin\n' > "$FAKE/venv/pyvenv.cfg"
     ln -s "$FAKE_PY" "$FAKE/venv/bin/python3"
     ln -s python3 "$FAKE/venv/bin/python"
     FAKE_VENV_PY="$FAKE/venv/bin/python"
@@ -844,6 +847,45 @@ EOF
     fi
 else
     bad "T3.42 could not extract wait_for_unit from install.sh"
+fi
+
+# --- T3.44: unit ownership must not overmatch when the backend uses the
+#     SYSTEM python. dirname(dirname /usr/bin/python3) = /usr, and a plain
+#     *"/usr"* pattern would mark docker/ssh/... as "owned" by this backend -
+#     the interactive restart prompt would then offer to restart unrelated
+#     services. The venv branch only applies to real virtualenvs (pyvenv.cfg).
+owned_stub="$WORK/owned-func"
+sed -n '/^unit_owned_by_refs() {/,/^}/p' "$INSTALL_SH" > "$owned_stub"
+if grep -q "unit_owned_by_refs() {" "$owned_stub"; then
+    # system python: a /usr ExecStart must NOT prove ownership
+    if ( PY="/usr/bin/python3"; BACKEND_DIR="/srv/other-backend"
+         . "$owned_stub"
+         unit_owned_by_refs "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock" ) >/dev/null 2>&1; then
+        bad "T3.44 system-python backend must not own /usr units (docker overmatch)"
+    else
+        ok "T3.44 system-python backend must not own /usr units (docker overmatch)"
+    fi
+    # real venv: ExecStart inside the venv proves ownership
+    FAKEVENV="$WORK/fake-venv"
+    mkdir -p "$FAKEVENV/bin"
+    echo "home = /usr/bin" > "$FAKEVENV/pyvenv.cfg"
+    if ( PY="$FAKEVENV/bin/python"; BACKEND_DIR="/srv/other-backend"
+         . "$owned_stub"
+         unit_owned_by_refs "$FAKEVENV/bin/python /srv/ocs/manage.py runserver" ) >/dev/null 2>&1; then
+        ok "T3.45 a real virtualenv path proves ownership"
+    else
+        bad "T3.45 a real virtualenv path proves ownership"
+    fi
+    # backend dir always proves ownership
+    if ( PY="/usr/bin/python3"; BACKEND_DIR="/srv/ocs-backend"
+         . "$owned_stub"
+         unit_owned_by_refs "/usr/bin/python /srv/ocs-backend/manage.py runserver 0.0.0.0:8000" ) >/dev/null 2>&1; then
+        ok "T3.46 a backend-dir reference proves ownership"
+    else
+        bad "T3.46 a backend-dir reference proves ownership"
+    fi
+else
+    bad "T3.44 could not extract unit_owned_by_refs from install.sh"
 fi
 
 # --- T4: scoped restart + bounded process/HTTP health checks, the

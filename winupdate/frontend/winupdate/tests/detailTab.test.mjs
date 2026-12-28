@@ -546,9 +546,17 @@ test("categories response waiting for a base that records nothing does not injec
 test("pane-hide CSS hides the core fallback at any wrapper depth", () => {
 	assert.ok(
 		WINUPDATE_PANE_HIDE_CSS.some((rule) =>
-			rule.includes(".winupdate-ext-pane :not(.winupdate-ext-mount):not(.winupdate-ext-mount *)")
+			rule.includes("[data-winupdate-pane] :not(.winupdate-ext-mount):not(.winupdate-ext-mount *)")
 		),
 		"a depth-independent hide rule must exist"
+	)
+	// The rules must NOT key on the pane class: bootstrap-vue rewrites the
+	// b-tab pane's class attribute on every Vue patch and silently removes
+	// extension-added classes (the production bug). The data attribute
+	// survives.
+	assert.ok(
+		WINUPDATE_PANE_HIDE_CSS.every((rule) => !rule.startsWith(".winupdate-ext-pane")),
+		"rules must select via the data attribute, not the Vue-managed class"
 	)
 	// the teleported UI itself must stay exempt
 	assert.ok(
