@@ -233,6 +233,24 @@ EOF
         bad "T5.11 --console accepts the extensions folder itself (rc=$rc: $(echo "$out" | tail -3))"
     fi
 
+    # T5.17/T5.18: the BACKEND dir has an extensions/ folder too (the Django
+    # apps) - it must never be mistaken for the console.
+    mkdir -p "$FAKE/backend/extensions"
+    out="$(run_fake_fe --dry-run)"; rc=$?
+    if [ "$rc" -eq 0 ] && echo "$out" | grep -q "extensions at $FAKE/console/extensions"; then
+        ok "T5.17 the backend dir is never auto-detected as the console"
+    else
+        bad "T5.17 the backend dir is never auto-detected as the console (rc=$rc: $(echo "$out" | tail -3))"
+    fi
+    mv "$FAKE/console/extensions" "$FAKE/console/extensions.bak"
+    out="$(run_fake_fe --dry-run)"; rc=$?
+    if [ "$rc" -ne 0 ] && echo "$out" | grep -q "console not found"; then
+        ok "T5.18 no console candidate left -> clear failure, never the backend"
+    else
+        bad "T5.18 no console candidate left -> clear failure (rc=$rc: $(echo "$out" | tail -3))"
+    fi
+    mv "$FAKE/console/extensions.bak" "$FAKE/console/extensions"
+
     # T5.14-16: uwsgi-style ownership - the backend/venv reference lives in
     # a config file (--ini), not in the unit properties themselves
     eval "$(sed -n '/^_exec_config_refs()/,/^}/p' "$INSTALL_SH"; \

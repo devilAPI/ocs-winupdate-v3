@@ -334,13 +334,23 @@ find_console() {
         "/opt/ocsinventory/console"
         "/var/www/ocsinventory/console"
         "/usr/share/ocsinventory/console"
+        "/usr/share/ocsinventory-frontend"
         "/usr/local/share/ocsinventory/console"
         "$HOME/OCSInventory-Server-Frontend-Rework"
         "$SCRIPT_DIR/../.."          # vendored inside another repo
     )
+    # The BACKEND dir also has an extensions/ folder (the Django apps) - it
+    # must never be mistaken for the console. Verified: extroot must differ
+    # from the backend's own extensions dir and candidate from the backend.
+    _console_extroot_ok() {  # _console_extroot_ok <candidate> <extroot>
+        [ "$(cd "$1" && pwd)" != "$BACKEND_DIR" ] || return 1
+        [ "$(cd "$2" && pwd)" != "$EXT_DIR" ] || return 1
+        return 0
+    }
     for candidate in "${candidates[@]}"; do
+        [ -d "$candidate" ] || continue
         for extroot in "$candidate/public/extensions" "$candidate/extensions"; do
-            if [ -d "$extroot" ]; then
+            if [ -d "$extroot" ] && _console_extroot_ok "$candidate" "$extroot"; then
                 CONSOLE_DIR="$(cd "$candidate" && pwd)"
                 CONSOLE_EXT_DIR="$(cd "$extroot" && pwd)"
                 return 0
@@ -348,10 +358,11 @@ find_console() {
         done
     done
     # last resort: any sibling dir of the backend with an extensions folder,
-    # under public/ (vite dev) or directly (built SPA / apt layout)
+    # under public/ (vite dev) or directly (built SPA / apt layout); the
+    # backend itself is excluded (it is not the console)
     for dir in "$(dirname "$BACKEND_DIR")"/*/; do
         for extroot in "${dir}public/extensions" "${dir}extensions"; do
-            if [ -d "$extroot" ]; then
+            if [ -d "$extroot" ] && _console_extroot_ok "$dir" "$extroot"; then
                 CONSOLE_DIR="$(cd "$dir" && pwd)"
                 CONSOLE_EXT_DIR="$(cd "$extroot" && pwd)"
                 return 0
@@ -500,6 +511,24 @@ _exec_config_refs() {  # _exec_config_refs <execstart-line> -> prints content
             done
         fi
     done
+    # Debian-style uwsgi units reference /etc/uwsgi with %i placeholders
+    # (uwsgi@instance template); the referenced path does not exist for the
+    # bare unit. When ExecStart is uwsgi and mentions /etc/uwsgi, scan the
+    # standard app directory - the ini CONTENT still carries the ownership
+    # proof (chdir/virtualenv referencing this backend or its venv).
+    case "$exec_start" in
+        *uwsgi*)
+            case "$exec_start" in
+                */etc/uwsgi*|*%i*|*%I*)
+                    for file in /etc/uwsgi/apps-enabled/*.ini; do
+                        [ -f "$file" ] && [ -r "$file" ] || continue
+                        head -c 262144 "$file" 2>/dev/null
+                        printf '\n'
+                    done
+                    ;;
+            esac
+            ;;
+    esac
     return 0
 }
 

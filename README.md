@@ -12,7 +12,7 @@ state — as a native Django + DRF + Vue extension, without core modifications.
 [![License: GPLv2](https://img.shields.io/badge/license-GPLv2-green)](LICENSE)
 [![Backend](https://img.shields.io/badge/backend-Django%20%2B%20DRF-092e20)](https://www.django.com/)
 [![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](https://vuejs.org/)
-[![Tests](https://img.shields.io/badge/tests-127%20backend%20%2B%20110%20frontend%20%2B%2091%20installer-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-127%20backend%20%2B%20110%20frontend%20%2B%2093%20installer-brightgreen)](#testing)
 
 *Django + DRF backend · Vue 3 console module · PowerShell collector · zero core modifications*
 
@@ -253,7 +253,7 @@ pwsh -File tests/collector/test_functions.ps1
 pwsh -File tests/collector/test_script.ps1 -OutDir /tmp/winupdate-collector-out
 python tests/collector/verify_outputs.py /tmp/winupdate-collector-out
 
-# Installer: 91 lifecycle/security tests + 4 adversarial health checks
+# Installer: 93 lifecycle/security tests + 4 adversarial health checks
 bash installer/tests/run_self_tests.sh
 python installer/tests/health_security_tests.py
 
