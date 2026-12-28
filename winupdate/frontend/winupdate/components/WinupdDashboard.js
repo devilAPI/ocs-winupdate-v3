@@ -184,7 +184,6 @@ export async function createComponent(api) {
 									</div>
 								</div>
 							</div>
-						</div>
 						<div class="col-md-6">
 							<div class="card h-100">
 								<div class="card-header">{{ $t('winupdate.status_distribution') }}</div>
@@ -247,6 +246,7 @@ export async function createComponent(api) {
 						</div>
 					</div>
 				</div>
+			</div>
 		`,
 	}
 }
