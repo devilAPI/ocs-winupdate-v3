@@ -18,6 +18,7 @@ applied report. report_id records the most recent report that wrote the row
 (created, updated or tombstoned it).
 """
 
+from deployment.package.models import Package as _CorePackage
 from django.db import models
 
 STATUS_SUCCEEDED = "Succeeded"
@@ -155,7 +156,7 @@ class WinupdAction(models.Model):
     # is later deleted or loses its state.
     asset_ids = models.JSONField(default=list, blank=True)
     package = models.ForeignKey(
-        "deployment.package.Package",
+        _CorePackage,
         on_delete=models.CASCADE,
         related_name="winupdate_actions",
         null=True,
