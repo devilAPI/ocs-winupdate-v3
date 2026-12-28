@@ -12,7 +12,7 @@ state — as a native Django + DRF + Vue extension, without core modifications.
 [![License: GPLv2](https://img.shields.io/badge/license-GPLv2-green)](LICENSE)
 [![Backend](https://img.shields.io/badge/backend-Django%20%2B%20DRF-092e20)](https://www.django.com/)
 [![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](https://vuejs.org/)
-[![Tests](https://img.shields.io/badge/tests-127%20backend%20%2B%20110%20frontend%20%2B%2083%20installer-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-127%20backend%20%2B%20110%20frontend%20%2B%2087%20installer-brightgreen)](#testing)
 
 *Django + DRF backend · Vue 3 console module · PowerShell collector · zero core modifications*
 
@@ -122,6 +122,16 @@ shebangs (`#!/usr/bin/env python3`) in wrapper scripts resolve through
 and `--env-file /usr/share/ocsinventory-backend/.env` (auto-probed in common
 locations) supplies the DB credentials before any Django settings are
 loaded. Python discovery failures print every candidate tried.
+
+**Post-install restart prompt.** On interactive runs the installer lists every
+systemd unit that verifiably belongs to this backend (`ExecStart`/
+`WorkingDirectory`/`Environment` referencing the backend or its venv — this
+covers `manage.py runserver` units and WSGI servers such as uwsgi/gunicorn)
+and asks `Restart these services now so the new code is loaded? [y/N]`.
+`y` restarts only those verified units; anything else prints the usual manual
+restart note. Unattended runs (`--yes` or no TTY) never restart anything that
+was not explicitly requested via `--restart` / `--restart-unit UNIT` — and
+units that cannot be proven to belong to this backend are never touched.
 
 **Upgrades require a maintenance window.** Stop application writers, then run:
 
@@ -239,7 +249,7 @@ pwsh -File tests/collector/test_functions.ps1
 pwsh -File tests/collector/test_script.ps1 -OutDir /tmp/winupdate-collector-out
 python tests/collector/verify_outputs.py /tmp/winupdate-collector-out
 
-# Installer: 83 lifecycle/security tests + 4 adversarial health checks
+# Installer: 87 lifecycle/security tests + 4 adversarial health checks
 bash installer/tests/run_self_tests.sh
 python installer/tests/health_security_tests.py
 

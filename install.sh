@@ -48,6 +48,12 @@
 #   --restart          restart the app server after install
 #                      (matching runserver, or the explicit --systemd-unit)
 #   --systemd-unit UNIT  verified administrator-supplied systemd unit to restart
+#   --restart-unit UNIT  restart exactly this systemd unit after install
+#                      (ownership-verified like --systemd-unit; unattended-safe:
+#                       this is the only automatic restart in --yes runs)
+#   --yes              unattended run: never prompt, and never restart anything
+#                      that was not explicitly requested via --restart /
+#                      --restart-unit                     [$OCS_YES=1]
 #   --maintenance-confirmed
 #                      attest that application writers are stopped before the
 #                      schema migrations run (required for UPGRADES of an
@@ -98,11 +104,17 @@ DRY_RUN=0
 RESTART=0
 SKIP_FRONTEND=0
 RESTART_DONE=0
+YES_FLAG=0
+case "${OCS_YES:-}" in
+    1|true|TRUE|yes|YES|Yes) YES_FLAG=1 ;;
+    *) YES_FLAG=0 ;;
+esac
 OPT_BACKEND="${OCS_BACKEND_DIR:-}"
 OPT_CONSOLE="${OCS_CONSOLE_DIR:-}"
 OPT_PYTHON="${OCS_PYTHON:-}"
 OPT_EXTDIR=""
 OPT_SYSTEMD_UNIT="${OCS_SYSTEMD_UNIT:-}"
+OPT_RESTART_UNIT="${OCS_RESTART_UNIT:-}"
 OPT_ENV_FILE="${OCS_ENV_FILE:-}"
 # Writer-fencing attestation for upgrades (flag or environment).
 MAINTENANCE_CONFIRMED="${OCS_MAINTENANCE_CONFIRMED:-}"
@@ -120,6 +132,8 @@ while [ $# -gt 0 ]; do
         --python)        OPT_PYTHON="$2"; shift 2 ;;
         --extensions-dir) OPT_EXTDIR="$2"; shift 2 ;;
         --systemd-unit)  OPT_SYSTEMD_UNIT="$2"; shift 2 ;;
+        --restart-unit)  OPT_RESTART_UNIT="$2"; shift 2 ;;
+        --yes)           YES_FLAG=1; shift ;;
         --env-file)      OPT_ENV_FILE="$2"; shift 2 ;;
         --maintenance-confirmed) MAINTENANCE_CONFIRMED=1; shift ;;
         --no-frontend)   SKIP_FRONTEND=1; shift ;;
@@ -129,6 +143,18 @@ while [ $# -gt 0 ]; do
         *) echo "install.sh: unknown option: $1" >&2; usage ;;
     esac
 done
+
+# --restart-unit UNIT is the unattended-safe explicit form: it implies
+# --restart with this exact, ownership-verified unit (a conflicting
+# --systemd-unit is a usage error).
+if [ -n "$OPT_RESTART_UNIT" ]; then
+    if [ -n "$OPT_SYSTEMD_UNIT" ] && [ "$OPT_SYSTEMD_UNIT" != "$OPT_RESTART_UNIT" ]; then
+        echo "install.sh: --systemd-unit and --restart-unit conflict" >&2
+        usage
+    fi
+    RESTART=1
+    OPT_SYSTEMD_UNIT="$OPT_RESTART_UNIT"
+fi
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m OK\033[0m %s\n' "$*"; }
@@ -436,15 +462,39 @@ wait_for_unit() {  # wait_for_unit <unit> [old-main-pid]
     return 1
 }
 
-systemd_unit_owned() {  # prove the explicit unit belongs to this backend
-    local unit="$1" show cwd exec_start
-    show="$(timeout 30 systemctl show "$unit" -p ExecStart -p WorkingDirectory --no-legend 2>/dev/null)" || return 1
-    cwd="$(echo "$show" | sed -n 's/^WorkingDirectory=//p' | head -1)"
+systemd_unit_owned() {  # prove the unit belongs to this backend
+    # Ownership = ExecStart, WorkingDirectory or Environment references this
+    # backend ($BACKEND_DIR) or its specific venv (the parent of the
+    # interpreter's bin dir). This covers runserver/manage.py units AND WSGI
+    # servers (uwsgi, gunicorn) that run from the backend's venv or with a
+    # backend WorkingDirectory/Environment. Units whose properties reference
+    # neither are never touched.
+    local unit="$1" show exec_start work_dir environment refs venv_root
+    show="$(timeout 30 systemctl show "$unit" -p ExecStart -p WorkingDirectory -p Environment --no-legend 2>/dev/null)" || return 1
     exec_start="$(echo "$show" | sed -n 's/^ExecStart=//p' | head -1)"
-    case "$exec_start" in *manage.py*) ;; *) return 1 ;; esac
-    if [ "$cwd" = "$BACKEND_DIR" ]; then return 0; fi
-    case "$exec_start" in *"$BACKEND_DIR/manage.py"*) return 0 ;; esac
-    return 1
+    work_dir="$(echo "$show" | sed -n 's/^WorkingDirectory=//p' | head -1)"
+    environment="$(echo "$show" | sed -n 's/^Environment=//p' | tr '\n' ' ')"
+    refs="$exec_start $work_dir $environment"
+    [ -n "${refs// /}" ] || return 1
+    venv_root="$(dirname "$(dirname "$PY")")"
+    case "$refs" in
+        *"$BACKEND_DIR"*) return 0 ;;
+        *"$venv_root"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# All RUNNING services that verifiably belong to this backend, one per line.
+list_owned_units() {
+    local unit
+    while IFS= read -r unit; do
+        [ -n "$unit" ] || continue
+        if systemd_unit_owned "$unit" >/dev/null 2>&1; then
+            printf '%s\n' "$unit"
+        fi
+    done < <(timeout 30 systemctl list-units --type=service --state=running \
+             --no-legend --no-pager 2>/dev/null | awk '{print $1}')
+    return 0
 }
 
 # --- app server restart (explicit --restart only, verified ownership)
@@ -529,6 +579,72 @@ run_http_health_check() {
     else
         die "HTTP health check failed; recovering the pre-install state"
     fi
+}
+
+# --- post-install restart suggestion (interactive runs only) ---------------
+
+print_manual_restart_note() {
+    cat <<EOF
+
+    ACTION REQUIRED: the app server must reload to mount the new routes.
+    - dev runserver: restart it (it auto-reloads on file changes, but the
+      URL table is built at startup)
+    - production: restart your WSGI/ASGI workers (systemctl, supervisor...)
+      or re-run this script with --restart / --restart-unit <unit>
+
+EOF
+    if [ -n "${OCS_HEALTH_URL:-}" ]; then
+        warn "OCS_HEALTH_URL is set but no restart was performed; no HTTP health check was run"
+    fi
+    return 0
+}
+
+local_prompt_restart() {
+    # Interactive runs: list every systemd unit that VERIFIABLY belongs to
+    # this backend (ExecStart/WorkingDirectory/Environment reference the
+    # backend or its venv - runserver and WSGI servers like uwsgi alike)
+    # and ask before restarting. Anything else: manual restart note.
+    local -a units=()
+    local unit answer old_main
+    while IFS= read -r unit; do
+        [ -n "$unit" ] && units+=("$unit")
+    done < <(list_owned_units)
+    if [ "${#units[@]}" -eq 0 ]; then
+        echo
+        echo "No systemd unit could be proven to belong to $BACKEND_DIR."
+        echo "Pass --restart-unit <unit> to restart a specific unit" \
+             "(ownership-verified), or restart manually:"
+        print_manual_restart_note
+        return 0
+    fi
+    echo
+    echo "The following systemd units verifiably belong to this backend:"
+    printf '  - %s\n' "${units[@]}"
+    printf 'Restart these services now so the new code is loaded? [y/N] '
+    read -r answer
+    case "$answer" in
+        y|Y|yes|YES|Yes)
+            for unit in "${units[@]}"; do
+                # re-verify immediately before every restart
+                systemd_unit_owned "$unit" \
+                    || die "unit $unit no longer verifiably belongs to $BACKEND_DIR"
+                old_main="$(timeout 30 systemctl show "$unit" -p MainPID --value 2>/dev/null || true)"
+                run timeout 30 systemctl restart "$unit"
+                wait_for_unit "$unit" "$old_main" \
+                    || die "unit $unit did not return active with a new MainPID"
+                # recovery support: the exact restarted targets are recorded
+                RESTART_DONE=1
+                RESTART_METHOD="systemd"
+                RESTART_UNIT="${RESTART_UNIT:+$RESTART_UNIT }$unit"
+            done
+            ok "verified unit(s) restarted: ${units[*]}"
+            run_http_health_check
+            ;;
+        *)
+            print_manual_restart_note
+            ;;
+    esac
+    return 0
 }
 
 # ------------------------------------------------------- preflight checks ---
@@ -622,13 +738,20 @@ STARTED_PIDS=""
 stop_started_target() {
     [ "$RESTART_DONE" -eq 1 ] || return 0
     if [ "$RESTART_METHOD" = "systemd" ] && [ -n "$RESTART_UNIT" ]; then
-        systemd_unit_owned "$RESTART_UNIT" || return 1
-        timeout 30 systemctl stop "$RESTART_UNIT" 2>/dev/null || return 1
-        for _ in 1 2 3 4 5; do
-            timeout 30 systemctl is-active --quiet "$RESTART_UNIT" 2>/dev/null || return 0
-            sleep 1
+        # RESTART_UNIT may hold several space-separated units (the
+        # interactive prompt can restart more than one); stop them all,
+        # each ownership-re-verified immediately before its stop.
+        local u
+        for u in $RESTART_UNIT; do
+            systemd_unit_owned "$u" || return 1
+            timeout 30 systemctl stop "$u" 2>/dev/null || return 1
+            for _ in 1 2 3 4 5; do
+                timeout 30 systemctl is-active --quiet "$u" 2>/dev/null || break
+                sleep 1
+            done
+            timeout 30 systemctl is-active --quiet "$u" 2>/dev/null && return 1
         done
-        return 1
+        return 0
     fi
     # runserver: stop exactly the PIDs captured after our restart, each
     # re-verified (cmdline + cwd + exe) immediately before the kill.
@@ -668,9 +791,13 @@ stop_started_target() {
 restart_and_verify_target() {
     [ "$RESTART_DONE" -eq 1 ] || return 0
     if [ "$RESTART_METHOD" = "systemd" ] && [ -n "$RESTART_UNIT" ]; then
-        systemd_unit_owned "$RESTART_UNIT" || return 1
-        timeout 30 systemctl restart "$RESTART_UNIT" 2>/dev/null || return 1
-        wait_for_unit "$RESTART_UNIT" || return 1
+        # several space-separated units may have been restarted
+        local u
+        for u in $RESTART_UNIT; do
+            systemd_unit_owned "$u" || return 1
+            timeout 30 systemctl restart "$u" 2>/dev/null || return 1
+            wait_for_unit "$u" || return 1
+        done
     else
         [ -f "$BACKUP_DIR/restart-argv.txt" ] || { warn "no captured restart argv"; return 1; }
         local -a argv=()
@@ -1233,17 +1360,14 @@ if [ "$RESTART" -eq 1 ]; then
     STARTED_PIDS="$(matching_runserver_pids | tr '\n' ' ')"
     run_http_health_check
 else
-    cat <<EOF
-
-    ACTION REQUIRED: the app server must reload to mount the new routes.
-    - dev runserver: restart it (it auto-reloads on file changes, but the
-      URL table is built at startup)
-    - production: restart your WSGI/ASGI workers (systemctl, supervisor...)
-      or re-run this script with --restart
-
-EOF
-    [ -n "${OCS_HEALTH_URL:-}" ] \
-        && warn "OCS_HEALTH_URL is set but --restart was not requested; no HTTP health check was run"
+    # No explicit restart: offer a verified restart on interactive runs.
+    # Unattended runs (--yes or non-tty stdin) NEVER restart anything the
+    # operator did not explicitly request.
+    if [ "$YES_FLAG" -eq 1 ] || [ ! -t 0 ]; then
+        print_manual_restart_note
+    else
+        local_prompt_restart
+    fi
 fi
 
 # --------------------------------------------------------------- verify ---

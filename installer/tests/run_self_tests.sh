@@ -108,6 +108,10 @@ echo "$help_out" | grep -q -- "--systemd-unit" \
     && ok "T1.5 usage documents --systemd-unit" || bad "T1.5 usage documents --systemd-unit"
 echo "$help_out" | grep -q "OCS_HEALTH_URL" \
     && ok "T1.6 usage documents the health-check env vars" || bad "T1.6 usage documents the health-check env vars"
+echo "$help_out" | grep -q -- "--restart-unit" \
+    && ok "T1.7 usage documents --restart-unit" || bad "T1.7 usage documents --restart-unit"
+echo "$help_out" | grep -q -- "--yes" \
+    && ok "T1.8 usage documents --yes" || bad "T1.8 usage documents --yes"
 
 # ===========================================================================
 # T5 — fake-layout writer-fencing attestation tests. Minimal fake OCS
@@ -225,6 +229,14 @@ EOF
         ok "T5.11 --console accepts the extensions folder itself"
     else
         bad "T5.11 --console accepts the extensions folder itself (rc=$rc: $(echo "$out" | tail -3))"
+    fi
+
+    # T5.13: the --yes flag is accepted (unattended run)
+    out="$(run_fake --dry-run --yes)"; rc=$?
+    if [ "$rc" -eq 0 ]; then
+        ok "T5.13 --yes is accepted for unattended runs"
+    else
+        bad "T5.13 --yes is accepted for unattended runs (rc=$rc)"
     fi
 
     # T5.12: a python discovery failure lists every candidate tried
@@ -575,6 +587,17 @@ if [ "$rc" -eq 2 ] && echo "$out" | grep -q "another WinUpdate installer is alre
     ok "T3.28 concurrent installer is refused via flock"
 else
     bad "T3.28 concurrent installer is refused via flock (rc=$rc)"
+fi
+
+# --- T3.28b an unowned --restart-unit is refused (ownership verification):
+# a unit whose ExecStart/WorkingDirectory/Environment reference neither the
+# backend nor its venv must never be restarted, explicitly requested or not.
+out="$(run_installer "$TB_A" "$INSTALL_SH" --maintenance-confirmed \
+    --restart-unit definitely-not-ours.service 2>&1)"; rc=$?
+if [ "$rc" -eq 2 ] && echo "$out" | grep -q "not verifiably owned by $TB_A"; then
+    ok "T3.28b unowned --restart-unit is refused"
+else
+    bad "T3.28b unowned --restart-unit is refused (rc=$rc: $(echo "$out" | tail -3))"
 fi
 
 # --- T3.29 fresh-install failure with coordinated recovery (testbed B,
