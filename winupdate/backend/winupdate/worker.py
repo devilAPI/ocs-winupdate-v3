@@ -1,7 +1,8 @@
 """Hourly winupdateIngest automation, runtime-registered without core edits.
 
-Candidates are current-section assets UNION assets with WinupdState, processed
-in keyset chunks with per-chunk state/asset/section-generation prefetch.
+Candidates are current-section assets UNION assets with WinupdState (evaluated
+once per pass), processed in bounded chunks with per-chunk state/asset/
+section-generation prefetch.
 Reentrancy uses an extension-owned owner-token+heartbeat claim, never core
 Scheduler.last_execution. Contention raises WorkerSkipped through the core task
 wrapper so core does not save a successful execution or postpone scheduling.
@@ -137,18 +138,15 @@ def _candidate_assets():
 
 
 def iter_stale_asset_ids(chunk_size=WORKER_CHUNK_SIZE):
-    """Yield stale IDs with four bounded queries per keyset chunk."""
-    base_qs = _candidate_assets()
-    last_id = 0
-    while True:
-        chunk = list(
-            base_qs.filter(id__gt=last_id)
-            .order_by("id")
-            .values_list("id", flat=True)[:chunk_size]
-        )
-        if not chunk:
-            return
-        last_id = chunk[-1]
+    """Yield stale IDs with bounded queries per keyset chunk.
+
+    The candidate id list is evaluated ONCE (the InventorySection/WinupdState
+    subqueries in _candidate_assets are not re-run per chunk); only ids are
+    materialized, so the memory cost is 8 bytes per candidate asset.
+    """
+    candidate_ids = list(_candidate_assets().order_by("id").values_list("id", flat=True))
+    for chunk_start in range(0, len(candidate_ids), chunk_size):
+        chunk = candidate_ids[chunk_start : chunk_start + chunk_size]
         states = WinupdState.objects.filter(asset_id__in=chunk).in_bulk(
             field_name="asset_id"
         )

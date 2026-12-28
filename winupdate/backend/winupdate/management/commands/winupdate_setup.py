@@ -113,25 +113,36 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS("winupdate setup done."))
 
     def _ensure_scheduler(self):
-        """Create the hourly winupdateIngest Scheduler row (idempotent) and
-        verify the runtime task registration resolves through core's import
-        path. last_execution is deliberately NOT in defaults: re-running
-        setup must not reset the schedule/backoff state of an existing row.
+        """Ensure the hourly winupdateIngest Scheduler row exists (idempotent)
+        and verify the runtime task registration resolves through core's
+        import path. Schedule fields (active, recurrence, hour, day_*,
+        is_protected) are set only on CREATE: re-running setup must never
+        reset an administrator's intentional schedule changes (e.g. a row
+        disabled for maintenance or re-tuned to daily). On an existing row
+        only the description is kept in sync. last_execution is never touched.
         A verification failure raises CommandError, which rolls back the
         whole (atomic) setup - section, fields and scheduler row alike.
         """
-        _, created = Scheduler.objects.update_or_create(
-            name=SCHEDULER_NAME,
-            defaults={
-                "description": SCHEDULER_DESCRIPTION,
-                "active": True,
-                "recurrence": "hourly",
-                "hour": None,
-                "day_of_week": None,
-                "day_of_month": None,
-                "is_protected": False,
-            },
-        )
+        scheduler = Scheduler.objects.select_for_update().filter(
+            name=SCHEDULER_NAME
+        ).first()
+        if scheduler is None:
+            scheduler = Scheduler.objects.create(
+                name=SCHEDULER_NAME,
+                description=SCHEDULER_DESCRIPTION,
+                active=True,
+                recurrence="hourly",
+                hour=None,
+                day_of_week=None,
+                day_of_month=None,
+                is_protected=False,
+            )
+            created = True
+        else:
+            created = False
+            if scheduler.description != SCHEDULER_DESCRIPTION:
+                scheduler.description = SCHEDULER_DESCRIPTION
+                scheduler.save(update_fields=["description"])
         try:
             task_class = import_string(f"automation.tasks.{SCHEDULER_NAME}")
         except ImportError as exc:
@@ -145,8 +156,8 @@ class Command(BaseCommand):
                 f"{task_class!r}, expected the runtime-registered WinupdateIngest"
             )
         self.stdout.write(
-            f"{'created' if created else 'updated'} scheduler row "
-            f"'{SCHEDULER_NAME}' (hourly, task import verified)"
+            f"{'created' if created else 'exists (schedule left untouched)'} "
+            f"scheduler row '{SCHEDULER_NAME}' (task import verified)"
         )
 
     def _ensure_fields(self, section):

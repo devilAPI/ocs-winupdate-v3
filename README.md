@@ -12,7 +12,7 @@ state — as a native Django + DRF + Vue extension, without core modifications.
 [![License: GPLv2](https://img.shields.io/badge/license-GPLv2-green)](LICENSE)
 [![Backend](https://img.shields.io/badge/backend-Django%20%2B%20DRF-092e20)](https://www.django.com/)
 [![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](https://vuejs.org/)
-[![Tests](https://img.shields.io/badge/tests-127%20backend%20%2B%20103%20frontend%20%2B%2078%20installer-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-127%20backend%20%2B%20110%20frontend%20%2B%2078%20installer-brightgreen)](#testing)
 
 *Django + DRF backend · Vue 3 console module · PowerShell collector · zero core modifications*
 
@@ -76,11 +76,23 @@ pass, or immediately after an authorized manual ingest.
   overwrites core `Scheduler.last_execution` as a mutex.
 - Asset-scoped authorization on every endpoint and export, present-only item
   reads, deterministic ordering and pagination validated before data queries.
-- Streaming CSV exports with spreadsheet-formula protection, including leading
-  tab/CR/LF. Support URLs are restricted to HTTP(S).
+- Streaming CSV exports with spreadsheet-formula protection (`=`, `+`, `@`
+  and leading tab/CR/LF are neutralized; a bare leading `-` is legitimate data
+  and stays untouched). Support URLs are restricted to HTTP(S).
 - Server-side Datatables, request abort/generation handling, bounded retries,
   complete filtered exports and a fail-closed synthetic asset tab that
   composes with other extensions such as pkgmgr.
+- The asset-detail tab is injected only for users holding the winupdate view
+  permissions (sync cache fast path, authoritative `myaccount` recheck on a
+  cache miss, fail closed) and survives out-of-order base/categories
+  responses: a categories response that arrives before the asset-base
+  response waits for it (bounded) instead of losing the tab.
+- The worker evaluates its candidate asset list once per pass instead of
+  re-running the section/state subqueries per chunk.
+- Re-running `winupdate_setup` never resets an administrator's scheduler-row
+  changes (active/recurrence); schedule fields are set only on creation.
+- Console locale loading retries once per locale so a transient fetch failure
+  does not leave raw i18n keys in the menu for the whole session.
 
 ## Installation
 
@@ -210,7 +222,7 @@ database rather than inferred from SQLite.
 # Backend: 127 tests (run in an isolated OCS environment)
 python -m pytest extensions/winupdate -q
 
-# Frontend: 103 tests
+# Frontend: 110 tests
 cd winupdate/frontend/winupdate && npm test
 
 # Collector: 109 function checks + 172 full-script checks + independent output verification
@@ -260,6 +272,13 @@ direct worker execution were verified, but **wall-clock hourly triggering was
 not**. PostgreSQL `EXPLAIN` plans and production-driver fetch/buffering behavior
 also remain deployment-specific measurements, not claims made by this project.
 
+The v1.1.1 review fixes were verified with the in-repo suites (frontend
+110/110 Node tests, collector/report contract checks, Python/JS syntax and
+compile checks); the rig was unreachable during that pass, so the backend
+pytest suite and live browser verification for v1.1.1 specifically were not
+re-run. All v1.1.0 rig evidence below applies to the unchanged ingestion,
+worker-claim and export architecture.
+
 ## Compatibility and limits
 
 - OCS Inventory NG **3.x**, Django/DRF backend and Vue console; not OCS 2.x or
@@ -272,6 +291,10 @@ also remain deployment-specific measurements, not claims made by this project.
 - Non-standard paths are supported through explicit installer overrides.
   Unsupported core models, uncertain registry state or uncertain schema state
   fail closed with a manual-recovery message.
+- The history KB filter uses a case-insensitive match (`kb__iexact`), which
+  cannot use the plain btree index on very large tables. Accepted at current
+  scale; re-evaluate (normalized column or trigram index) if item tables grow
+  past the millions of rows.
 
 ## Releases
 
@@ -285,6 +308,7 @@ also remain deployment-specific measurements, not claims made by this project.
 | `v1.0.5` | Asset-detail tab and Machines-tab fixes |
 | `v1.0.6` | Stable core-rendered asset tab |
 | `v1.1.0` | Complete-report upserts, hourly worker, server-side tables/exports, race fixes, measured scaling and hardened recovery |
+| `v1.1.1` | Whole-repo review fixes: asset-tab permission gating, base/categories response-order race, single-pass worker candidates, scheduler-row preservation, CSV `-` policy, locale retry |
 
 ## Project layout
 

@@ -140,7 +140,7 @@ def test_setup_scheduler_row_is_idempotent_and_preserves_state(win_template):
     from automation.scheduler.models import Scheduler
     from django.utils import timezone
 
-    from extensions.winupdate.worker import SCHEDULER_NAME
+    from extensions.winupdate.worker import SCHEDULER_DESCRIPTION, SCHEDULER_NAME
 
     call_command("winupdate_setup")
     row = Scheduler.objects.get(name=SCHEDULER_NAME)
@@ -153,9 +153,16 @@ def test_setup_scheduler_row_is_idempotent_and_preserves_state(win_template):
     row.refresh_from_db()
     # re-running setup must not reset the schedule/backoff state ...
     assert row.last_execution is not None
-    # ... but it does ensure the provisioned state (like section.is_active)
-    assert row.active is True
-    assert row.recurrence == "hourly"
+    # ... nor an administrator's intentional schedule changes: only the
+    # description is kept in sync on an existing row
+    row.active = False
+    row.recurrence = "daily"
+    row.save()
+    call_command("winupdate_setup")
+    row.refresh_from_db()
+    assert row.active is False
+    assert row.recurrence == "daily"
+    assert row.description == SCHEDULER_DESCRIPTION
 
 
 def test_setup_rolls_back_everything_on_failure(win_template, monkeypatch):

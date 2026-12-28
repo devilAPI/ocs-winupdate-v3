@@ -17,7 +17,7 @@ import {
 	winupdateDetailAssetId,
 } from "../lib/detailTab.js"
 
-function makeHarness(pathname = "/inventory/asset/42") {
+function makeHarness(pathname = "/inventory/asset/42", options = {}) {
 	const state = {
 		assetId: null,
 		osname: "",
@@ -30,6 +30,7 @@ function makeHarness(pathname = "/inventory/asset/42") {
 		getPathname: () => currentPath,
 		state,
 		notify: () => events.push({ ...state }),
+		...options,
 	})
 	return {
 		state,
@@ -379,4 +380,158 @@ test("injectionMatchesAsset gates tab access on the current asset's injection", 
 	assert.equal(injectionMatchesAsset({ injectedAssetId: "42" }, 42), true)
 	// stale injection from a previous asset must not match
 	assert.equal(injectionMatchesAsset({ injectedAssetId: "41" }, "42"), false)
+})
+
+// ---- permission gate (authz: the tab is injected only for authorized users)
+
+test("permission gate: a sync denial skips injection entirely", () => {
+	const { interceptor, state } = makeHarness("/inventory/asset/42", {
+		checkPermissions: () => false,
+	})
+
+	const baseConfig = stampRequest(interceptor, { url: "asset/bases/42/", params: {} })
+	respond(interceptor, baseConfig, { osname: "Microsoft Windows 11" })
+
+	const catsConfig = stampRequest(interceptor, {
+		url: "categories/",
+		params: { expand: "inventory_sections" },
+	})
+	const response = { config: catsConfig, data: { results: [{ id: 1 }] }, status: 200 }
+	const out = interceptor.onResponse(response)
+	assert.equal(out, response, "unauthorized: response untouched")
+	assert.equal(state.injectedAssetId, null)
+})
+
+test("permission gate: an async myaccount recheck is awaited before injection", async () => {
+	const { interceptor, state } = makeHarness("/inventory/asset/42", {
+		checkPermissions: () => new Promise((resolve) => setTimeout(resolve, 5, true)),
+	})
+
+	const baseConfig = stampRequest(interceptor, { url: "asset/bases/42/", params: {} })
+	respond(interceptor, baseConfig, { osname: "Microsoft Windows 11" })
+
+	const catsConfig = stampRequest(interceptor, {
+		url: "categories/",
+		params: { expand: "inventory_sections" },
+	})
+	const response = { config: catsConfig, data: { results: [{ id: 1 }] }, status: 200 }
+	const outPromise = interceptor.onResponse(response)
+	assert.equal(typeof outPromise.then, "function", "async permission must be awaited")
+	const out = await outPromise
+	assert.notEqual(out, response)
+	assert.equal(out.data.results.length, 2)
+	assert.equal(state.injectedAssetId, "42")
+})
+
+test("permission gate: an async denial skips injection", async () => {
+	const { interceptor, state } = makeHarness("/inventory/asset/42", {
+		checkPermissions: () => new Promise((resolve) => setTimeout(resolve, 5, false)),
+	})
+
+	const baseConfig = stampRequest(interceptor, { url: "asset/bases/42/", params: {} })
+	respond(interceptor, baseConfig, { osname: "Microsoft Windows 11" })
+
+	const catsConfig = stampRequest(interceptor, {
+		url: "categories/",
+		params: { expand: "inventory_sections" },
+	})
+	const response = { config: catsConfig, data: { results: [{ id: 1 }] }, status: 200 }
+	const out = await interceptor.onResponse(response)
+	assert.equal(out, response, "async denial: response untouched")
+	assert.equal(state.injectedAssetId, null)
+})
+
+test("permission gate: a throwing checkPermissions fails closed", () => {
+	const { interceptor, state } = makeHarness("/inventory/asset/42", {
+		checkPermissions: () => {
+			throw new Error("cache unavailable")
+		},
+	})
+
+	const baseConfig = stampRequest(interceptor, { url: "asset/bases/42/", params: {} })
+	respond(interceptor, baseConfig, { osname: "Microsoft Windows 11" })
+
+	const catsConfig = stampRequest(interceptor, {
+		url: "categories/",
+		params: { expand: "inventory_sections" },
+	})
+	const response = { config: catsConfig, data: { results: [{ id: 1 }] }, status: 200 }
+	const out = interceptor.onResponse(response)
+	assert.equal(out, response, "failed check must fail closed")
+	assert.equal(state.injectedAssetId, null)
+})
+
+// ---- response-order race: categories response may arrive before the base
+
+test("categories response arriving first waits for the base and still injects", async () => {
+	const { interceptor, state, events } = makeHarness("/inventory/asset/42")
+
+	// Detail page flow: base request, categories request, then the
+	// categories response arrives FIRST (out of order)
+	const baseConfig = stampRequest(interceptor, { url: "asset/bases/42/", params: {} })
+	const catsConfig = stampRequest(interceptor, {
+		url: "categories/",
+		params: { expand: "inventory_sections" },
+	})
+	assert.equal(
+		typeof catsConfig.__winupdateDetail.waitBase?.then,
+		"function",
+		"must capture the pending base wait"
+	)
+
+	const shared = { config: catsConfig, data: { results: [{ id: 1 }] }, status: 200 }
+	const outPromise = interceptor.onResponse(shared)
+	assert.equal(typeof outPromise.then, "function", "must await the base response")
+
+	// the base response arrives late
+	respond(interceptor, baseConfig, { osname: "Microsoft Windows 11" })
+
+	const out = await outPromise
+	assert.notEqual(out, shared)
+	assert.equal(out.data.results.length, 2)
+	assert.equal(out.data.results[1].id, WINUPDATE_DETAIL_CATEGORY_ID)
+	assert.equal(state.injectedAssetId, "42")
+	assert.equal(shared.data.results.length, 1, "shared original untouched")
+	assert.ok(events.length >= 2, "base recorded + injection notified")
+})
+
+test("categories response waiting for a failed base gives up after the bounded wait", async () => {
+	const { interceptor, state } = makeHarness("/inventory/asset/42", {
+		baseWaitMs: 20,
+	})
+
+	const baseConfig = stampRequest(interceptor, { url: "asset/bases/42/", params: {} })
+	const catsConfig = stampRequest(interceptor, {
+		url: "categories/",
+		params: { expand: "inventory_sections" },
+	})
+
+	const shared = { config: catsConfig, data: { results: [{ id: 1 }] }, status: 200 }
+	const outPromise = interceptor.onResponse(shared)
+	// the base request errors: no response ever arrives; the bounded wait
+	// must release the categories response un-injected (fail closed)
+	const out = await outPromise
+	assert.equal(out, shared)
+	assert.equal(state.injectedAssetId, null)
+})
+
+test("categories response waiting for a base that records nothing does not inject", async () => {
+	const { interceptor, state, setPath } = makeHarness("/inventory/asset/42")
+
+	const baseConfig = stampRequest(interceptor, { url: "asset/bases/42/", params: {} })
+	const catsConfig = stampRequest(interceptor, {
+		url: "categories/",
+		params: { expand: "inventory_sections" },
+	})
+
+	const shared = { config: catsConfig, data: { results: [{ id: 1 }] }, status: 200 }
+	const outPromise = interceptor.onResponse(shared)
+	// the base response arrives but the route has moved on: it records
+	// nothing, the wait is released, and the injection gates fail closed
+	setPath("/inventory/asset/77")
+	respond(interceptor, baseConfig, { osname: "Microsoft Windows 11" })
+
+	const out = await outPromise
+	assert.equal(out, shared)
+	assert.equal(state.injectedAssetId, null)
 })

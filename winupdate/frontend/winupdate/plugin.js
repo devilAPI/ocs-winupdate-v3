@@ -9,14 +9,27 @@
 	window.OCS_EXTENSIONS["winupdate"] = {
 		async register(api) {
 			const locales = ["en", "fr", "de"]
+			const loadLocale = async (loc) => {
+				const response = await fetch(
+					api.withBase(`extensions/winupdate/locales/${loc}.json`)
+				)
+				if (!response.ok) throw new Error(`HTTP ${response.status}`)
+				api.mergeI18n(loc, await response.json())
+			}
+			// One bounded retry per locale: a transient fetch failure must
+			// not leave raw i18n keys in the menu for the whole session.
+			const loadLocaleWithRetry = async (loc) => {
+				try {
+					await loadLocale(loc)
+				} catch (e) {
+					await new Promise((resolve) => setTimeout(resolve, 1000))
+					await loadLocale(loc)
+				}
+			}
 			await Promise.all(
 				locales.map(async (loc) => {
 					try {
-						const response = await fetch(
-							api.withBase(`extensions/winupdate/locales/${loc}.json`)
-						)
-						if (!response.ok) throw new Error(`HTTP ${response.status}`)
-						api.mergeI18n(loc, await response.json())
+						await loadLocaleWithRetry(loc)
 					} catch (e) {
 						console.error(`[winupdate] failed to load ${loc} locale:`, e)
 					}

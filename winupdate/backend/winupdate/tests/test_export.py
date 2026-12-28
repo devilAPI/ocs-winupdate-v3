@@ -244,10 +244,11 @@ def test_csv_formula_injection_is_mitigated(admin, ingested):
     by_kb = {row[kb_idx]: row for row in parsed[1:]}
 
     assert by_kb["'=HYPERLINK(...)"][title_idx] == "'=1+1"
-    assert by_kb["'=HYPERLINK(...)"][desc_idx] == "'-2+3"
+    # a bare leading '-' is NOT a formula trigger: stays untouched
+    assert by_kb["'=HYPERLINK(...)"][desc_idx] == "-2+3"
     assert by_kb["KB7000001"][title_idx] == "'+cmd"
     assert by_kb["KB7000001"][source_idx] == "'@sum"
-    assert by_kb["KB7000001"][operation_idx] == "'-x"
+    assert by_kb["KB7000001"][operation_idx] == "-x"
     # untouched cells stay untouched
     assert by_kb["KB7000002"][title_idx] == "normal title"
     assert by_kb["KB7000002"][kb_idx] == "KB7000002"
@@ -258,7 +259,9 @@ def test_csv_cell_helper_directly():
 
     assert _csv_cell("=1+1") == "'=1+1"
     assert _csv_cell("+cmd") == "'+cmd"
-    assert _csv_cell("-2") == "'-2"
+    # a bare leading '-' is legitimate data, not a formula trigger
+    assert _csv_cell("-2") == "-2"
+    assert _csv_cell("-build01") == "-build01"
     assert _csv_cell("@sum") == "'@sum"
     assert _csv_cell("\t=1+1") == "'\t=1+1"
     assert _csv_cell("\rcmd") == "'\rcmd"

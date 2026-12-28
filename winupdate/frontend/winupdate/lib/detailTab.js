@@ -23,8 +23,25 @@
 // request the Detail page itself makes (route /inventory/asset/<id>, param
 // expand=inventory_sections), only for Windows assets (osname from the
 // asset/bases/<id>/ response the Detail page fetches immediately before),
-// and only while the route still shows the same asset (generation/route
-// checks against late responses during navigation).
+// only while the route still shows the same asset (generation/route checks
+// against late responses during navigation), and only for users holding the
+// winupdate view permissions (sync cache fast path, authoritative myaccount
+// recheck on a cache miss, fail closed). A categories response that arrives
+// before the base response waits for it (bounded) instead of losing the tab.
+
+// Permissions required to see the WinUpdate asset tab (both state and item
+// view, exactly like the WinupdPage dashboard tab). The tab is injected only
+// for users who hold them: a tab that always 403s is worse than no tab.
+export const WINUPDATE_TAB_PERMISSIONS = [
+	"winupdate_view_winupdstate",
+	"winupdate_view_winupditem",
+]
+
+// Bound on how long the categories response may wait for the base (OS)
+// response before the injection is abandoned: the Detail page issues both
+// requests concurrently, and an out-of-order categories response must not
+// hang the page if the base request errors without a response.
+export const BASE_WAIT_MS = 5000
 
 export const WINUPDATE_DETAIL_CATEGORY_ID = 9100
 // Internal, namespaced category name. Deliberately NOT "Windows Update":
@@ -122,15 +139,42 @@ export function injectDetailCategory(data) {
 
 // Creates the interceptor pair. getPathname is injectable for tests; the
 // generation/route state lives in the closure so two installations never
-// share mutable counters.
+// share mutable counters. `checkPermissions(assetId)` returns true / false /
+// a Promise<boolean> (an authoritative async recheck); the default grants
+// everything so the factory stays testable in isolation.
 export function createDetailTabInterceptor({
 	getPathname = () => window.location.pathname,
 	state = detailTabState,
 	notify = emitDetailTabEvent,
+	checkPermissions = () => true,
+	baseWaitMs = BASE_WAIT_MS,
 } = {}) {
 	let generation = 0
 	let recordedAssetId = null
 	let recordedOs = ""
+
+	// Response-order race handling: the Detail page fetches the asset base
+	// and the categories list concurrently. The OS gate needs the recorded
+	// base response, so a categories response that arrives FIRST waits
+	// (bounded) for the base response instead of being dropped forever.
+	let baseWaitPromise = null
+	let resolveBaseWait = null
+	let baseResponded = false
+
+	function armBaseWait() {
+		baseResponded = false
+		baseWaitPromise = new Promise((resolve) => {
+			resolveBaseWait = resolve
+		})
+	}
+
+	function settleBaseWait() {
+		baseResponded = true
+		if (resolveBaseWait) {
+			resolveBaseWait()
+			resolveBaseWait = null
+		}
+	}
 
 	// Request interceptor: stamp the calls the Detail page makes with the
 	// route asset id captured AT CALL TIME. Late responses can then be
@@ -146,6 +190,7 @@ export function createDetailTabInterceptor({
 			const baseMatch = url.match(/(?:^|\/)asset\/bases\/([^/]+)\/?$/)
 			if (baseMatch && routeAssetId === baseMatch[1]) {
 				generation += 1
+				armBaseWait()
 				config.__winupdateDetail = {
 					kind: "base",
 					assetId: baseMatch[1],
@@ -159,6 +204,9 @@ export function createDetailTabInterceptor({
 					kind: "categories",
 					assetId: routeAssetId,
 					generation,
+					// null when the base response already arrived: the
+					// common, fully synchronous fast path
+					waitBase: baseResponded ? null : baseWaitPromise,
 				}
 			}
 		} catch (e) {
@@ -168,39 +216,13 @@ export function createDetailTabInterceptor({
 		return config
 	}
 
-	function onResponse(response) {
-		try {
-			const stamp = response?.config?.__winupdateDetail
-			if (!stamp) return response
+		function injectCategory(response, stamp) {
+			// gates re-evaluated at injection time (after any await): the
+			// route, the recorded base and the OS must all still match
 			const currentAssetId = winupdateDetailAssetId(getPathname())
-
-			if (stamp.kind === "base") {
-				// Record the OS only from the latest base request and only
-				// while the route still shows the same asset; a late response
-				// from a previous asset must not clobber the recorded state.
-				if (
-					stamp.generation === generation &&
-					currentAssetId === stamp.assetId
-				) {
-					recordedAssetId = stamp.assetId
-					recordedOs = response.data?.osname ?? ""
-					state.assetId = recordedAssetId
-					state.osname = recordedOs
-					state.generation = generation
-					// a new asset invalidates any previous injection
-					state.injectedAssetId = null
-					notify()
-				}
-				return response
-			}
-
-			// categories call: inject only when the route still shows the
-			// asset the call was made for, the recorded base belongs to that
-			// same asset, and the asset is a Windows machine.
 			if (currentAssetId !== stamp.assetId) return response
 			if (recordedAssetId !== stamp.assetId) return response
 			if (!/windows/i.test(recordedOs)) return response
-
 			const { data, injected } = injectDetailCategory(response.data)
 			if (!injected) return response
 			state.injectedAssetId = stamp.assetId
@@ -208,12 +230,92 @@ export function createDetailTabInterceptor({
 			// clone the response envelope as well: never hand out a mutated
 			// shared object
 			return { ...response, data }
-		} catch (e) {
-			// never break the host application, but leave a diagnostic
-			console.warn("[winupdate] detail category injection failed:", e)
-			return response
 		}
-	}
+
+		// Bounded wait for the base response (only used when the categories
+		// response arrived first). unref keeps Node test runs from lingering.
+		function waitForBase(waitBase) {
+			return Promise.race([
+				waitBase,
+				new Promise((resolve) => {
+					const timer = setTimeout(resolve, baseWaitMs)
+					if (typeof timer?.unref === "function") timer.unref()
+				}),
+			])
+		}
+
+		function onResponse(response) {
+			try {
+				const stamp = response?.config?.__winupdateDetail
+				if (!stamp) return response
+				const currentAssetId = winupdateDetailAssetId(getPathname())
+
+				if (stamp.kind === "base") {
+					// Record the OS only from the latest base request and only
+					// while the route still shows the same asset; a late
+					// response from a previous asset must not clobber the
+					// recorded state.
+					if (
+						stamp.generation === generation &&
+						currentAssetId === stamp.assetId
+					) {
+						recordedAssetId = stamp.assetId
+						recordedOs = response.data?.osname ?? ""
+						state.assetId = recordedAssetId
+						state.osname = recordedOs
+						state.generation = generation
+						// a new asset invalidates any previous injection
+						state.injectedAssetId = null
+						notify()
+					}
+					// always release a waiting categories response, even when
+					// this (late/stale) base response recorded nothing
+					settleBaseWait()
+					return response
+				}
+
+				// Permission gate (authz, not just auth): users without the
+				// winupdate view permissions never get the synthetic tab.
+				// checkPermissions returns boolean or a Promise<boolean>
+				// (authoritative myaccount recheck on a cache miss).
+				let allowed = false
+				try {
+					allowed = checkPermissions(stamp.assetId)
+				} catch (e) {
+					console.warn("[winupdate] permission check failed:", e)
+					allowed = false
+				}
+				const waitBase = stamp.waitBase ?? null
+				const needsAwait =
+					!!waitBase || (allowed && typeof allowed.then === "function")
+
+				// fully synchronous fast path (base already recorded,
+				// permission from the sync cache)
+				if (!needsAwait) {
+					if (!allowed) return response
+					return injectCategory(response, stamp)
+				}
+				// axios awaits interceptor return values, so a Promise is a
+				// valid result; the common path above stays synchronous.
+				return (async () => {
+					try {
+						if (waitBase) await waitForBase(waitBase)
+						if (allowed && typeof allowed.then === "function") {
+							allowed = await allowed
+						}
+					} catch (e) {
+						console.warn("[winupdate] detail tab gating failed:", e)
+						allowed = false
+					}
+					if (!allowed) return response
+					return injectCategory(response, stamp)
+				})()
+			} catch (e) {
+				// never break the host application, but leave a diagnostic
+				console.warn("[winupdate] detail category injection failed:", e)
+				return response
+			}
+		}
 
 	return { onRequest, onResponse }
 }
@@ -232,6 +334,50 @@ function installStyle() {
 	document.head.appendChild(style)
 }
 
+// Real permission check for installDetailTab: sync localStorage-cache fast
+// path via api.hasPermissions, then one authoritative myaccount recheck on a
+// cache miss (refreshing the cache like WinupdPage does). Fails CLOSED on any
+// error: a missing tab is better than a tab that always 403s.
+function makePermissionChecker(api) {
+	return function checkPermissions() {
+		try {
+			if (typeof api.hasPermissions === "function") {
+				if (api.hasPermissions(WINUPDATE_TAB_PERMISSIONS)) return true
+			}
+		} catch (e) {
+			console.warn("[winupdate] hasPermissions failed:", e)
+		}
+		try {
+			if (typeof api.http?.get !== "function") return false
+			return api.http
+				.get("myaccount/")
+				.then((res) => {
+					const perms = new Set(res?.data?.full_permissions || [])
+					try {
+						if (typeof localStorage !== "undefined") {
+							localStorage.setItem(
+								"permissions",
+								[...perms].join(",")
+							)
+						}
+					} catch (e) {
+						/* storage unavailable: ignore */
+					}
+					return WINUPDATE_TAB_PERMISSIONS.every((perm) =>
+						perms.has(perm)
+					)
+				})
+				.catch((e) => {
+					console.warn("[winupdate] myaccount permission check failed:", e)
+					return false
+				})
+		} catch (e) {
+			console.warn("[winupdate] myaccount permission check failed:", e)
+			return false
+		}
+	}
+}
+
 // Wire the interceptors into the shared axios client. Compatible with
 // extensions that wrap http.get (pkgmgr): this never replaces or wraps
 // http.get itself, it only appends to the axios interceptor chain.
@@ -242,7 +388,9 @@ export function installDetailTab(api) {
 	if (!http.interceptors?.request || !http.interceptors?.response) return false
 	http.__winupdateDetailTab = true
 
-	const { onRequest, onResponse } = createDetailTabInterceptor()
+	const { onRequest, onResponse } = createDetailTabInterceptor({
+		checkPermissions: makePermissionChecker(api),
+	})
 	http.interceptors.request.use(onRequest)
 	http.interceptors.response.use(onResponse)
 	installStyle()

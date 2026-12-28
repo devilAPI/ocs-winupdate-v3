@@ -46,9 +46,11 @@ DASHBOARD_PAGE_MAX = 1000
 MAX_PAGE_OFFSET = 1_000_000
 DASHBOARD_RECENT_FAILED = 20
 CSV_STREAM_CHUNK = 500
-# Spreadsheet formula-injection prefixes, plus leading tab/CR/LF which
-# spreadsheets also interpret as formula/start-of-cell markers.
-CSV_DANGEROUS_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+# Spreadsheet formula-injection prefixes (=, +, @), plus leading tab/CR/LF
+# which spreadsheets also interpret as formula/start-of-cell markers. A bare
+# leading '-' is NOT prefixed: it is common in legitimate data (machine names,
+# KB-less titles) and is not a formula trigger in Excel or Google Sheets.
+CSV_DANGEROUS_PREFIXES = ("=", "+", "@", "\t", "\r", "\n")
 
 
 class WinupdatePagination(LimitOffsetPagination):
@@ -430,7 +432,7 @@ class WinupdIngestView(APIView):
 def _csv_cell(value):
     """One CSV cell, with spreadsheet formula-injection mitigation.
 
-    Cells beginning with = + - @ or a leading tab/CR/LF are prefixed with an
+    Cells beginning with = + @ or a leading tab/CR/LF are prefixed with an
     apostrophe so Excel and Google Sheets treat them as text instead of a
     formula or control marker.
     """

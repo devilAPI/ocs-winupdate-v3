@@ -158,9 +158,10 @@ def test_worker_chunks_are_bounded(win_template):
     with CaptureQueriesContext(connection) as queries:
         ids = list(iter_stale_asset_ids(chunk_size=2))
     assert ids == [asset.id for asset in assets]
-    # per chunk: ids + states + assets + section presence = 4 queries;
-    # 3 chunks + final empty probe -> 13; assert a hard bound, not exact.
-    assert len(queries) <= 14, [q["sql"] for q in queries]
+    # candidate ids are evaluated ONCE (1 query, not re-run per chunk);
+    # per chunk: states + assets + section presence = 3 queries;
+    # 3 chunks -> 10; assert a hard bound, not exact.
+    assert len(queries) <= 11, [q["sql"] for q in queries]
 
 
 def test_worker_unions_state_assets_without_section(win_template):
