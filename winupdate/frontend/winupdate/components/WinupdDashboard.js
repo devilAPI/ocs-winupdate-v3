@@ -169,16 +169,17 @@ export async function createComponent(api) {
 						<div class="col-md-4">
 							<div class="card h-100">
 								<div class="card-header">{{ $t('winupdate.overview') }}</div>
-								<div class="card-body d-flex align-items-center justify-content-around text-center">
+								<div class="card-body d-flex align-items-center justify-content-center text-center gap-4">
 									<div>
 										<h2 class="mb-1 fw-bold">{{ machineCount }}</h2>
-											<span class="text-muted">{{ $t('winupdate.stat_machines') }}</span>
+											<span class="text-muted small">{{ $t('winupdate.stat_machines') }}</span>
 										</div>
+									<div class="vr"></div>
 									<div>
 										<h2 class="mb-1 fw-bold" :class="{ 'text-danger': rebootPendingCount }">
 											{{ rebootPendingCount }}
 										</h2>
-											<span class="text-muted">{{ $t('winupdate.stat_pending_reboot') }}</span>
+											<span class="text-muted small">{{ $t('winupdate.stat_pending_reboot') }}</span>
 										</div>
 									</div>
 								</div>
