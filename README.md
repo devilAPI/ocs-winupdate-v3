@@ -2,17 +2,19 @@
 
 # ocs-winupdate-v3
 
-**Windows Update inventory for [OCS Inventory NG 3.x](https://www.ocsinventory-ng.org/)**
+**Windows Update inventory + on-demand actions for [OCS Inventory NG 3.x](https://www.ocsinventory-ng.org/)**
 
 Update history, result codes, last scan/install, pending reboots and WU service
-state — as a native Django + DRF + Vue extension, without core modifications.
+state — plus operator-triggered scan and install actions deployed through the
+core v3 deployment system — as a native Django + DRF + Vue extension, without
+core modifications.
 
 [![OCS Inventory 3.x](https://img.shields.io/badge/OCS%20Inventory-3.x-blueviolet)](https://github.com/OCSInventory-NG/OCSInventory-Server-Backend-Rework)
-[![Version](https://img.shields.io/badge/version-1.1.0-blue)](#releases)
+[![Version](https://img.shields.io/badge/version-1.3.0-blue)](#releases)
 [![License: GPLv2](https://img.shields.io/badge/license-GPLv2-green)](LICENSE)
 [![Backend](https://img.shields.io/badge/backend-Django%20%2B%20DRF-092e20)](https://www.django.com/)
 [![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](https://vuejs.org/)
-[![Tests](https://img.shields.io/badge/tests-128%20backend%20%2B%20118%20frontend%20%2B%2093%20installer-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-149%20backend%20%2B%20120%20frontend%20%2B%2093%20installer-brightgreen)](#testing)
 
 *Django + DRF backend · Vue 3 console module · PowerShell collector · zero core modifications*
 
@@ -33,6 +35,7 @@ console uses native extension pages and an asset-detail tab.
 | Machine state | Last successful scan/install, pending reboot, `wuauserv` state and collector errors |
 | Hotfix supplement | Installed hotfixes missing from WUA history, without dropping entries that have no usable KB |
 | Fleet views | Dashboard, server-side Machines/History tables, filters and complete CSV exports |
+| On-demand actions | Trigger a WU **scan** or **install** on selected machines from the Actions tab: the extension creates a namespaced core deployment package (`WinUpd `), the agent runs `winupd-action.ps1` on its next contact, and per-machine success/pending/error results are tracked |
 | Asset detail | A native **Windows Update** tab on Windows assets; non-Windows assets get no tab and zero WinUpdate API calls |
 | Localization | English, French and German |
 
@@ -214,6 +217,10 @@ Endpoints live under `/winupdate/` at the backend root (the extension’s
 | `machines/export/` | GET | Complete filtered machine CSV |
 | `items/export/` | GET | Complete filtered history CSV |
 | `ingest/` | POST | Immediate scoped ingestion of one asset; expected report errors return 409 |
+| `actions/` | GET | Action history with per-action success/pending/error result summary |
+| `actions/` | POST | Create a scan/install action: `{kind, asset_ids}` (max 50 visible assets, throttled) |
+| `actions/{id}/` | GET | Single action with its result summary |
+| `actions/{id}/` | DELETE | Delete the action and only the `WinUpd ` deployment package it created |
 
 List pages default to 100 rows and are capped at 1000. Dashboard machines have
 next/previous links. Pagination is capped at 1000 rows; offsets above
@@ -322,6 +329,14 @@ worker-claim and export architecture.
   cannot use the plain btree index on very large tables. Accepted at current
   scale; re-evaluate (normalized column or trigram index) if item tables grow
   past the millions of rows.
+- Actions (scan/install) execute on the agent's **next contact** — there is no
+  instant push. Each action is bounded to 50 machines; the install mode
+  installs **all** applicable updates (no per-KB selection in v1.3.0). A
+  required reboot after an install is reported in the action log; the machine
+  shows `pending reboot` at its next inventory. The action runner needs
+  reachability of the machine's configured Windows Update service (or
+  Microsoft Update endpoints); on isolated networks point the machines at a
+  WSUS first.
 
 ## Releases
 
@@ -337,6 +352,7 @@ worker-claim and export architecture.
 | `v1.1.0` | Complete-report upserts, hourly worker, server-side tables/exports, race fixes, measured scaling and hardened recovery |
 | `v1.1.1` | Whole-repo review fixes: asset-tab permission gating, base/categories response-order race, single-pass worker candidates, scheduler-row preservation, CSV `-` policy, locale retry |
 | `v1.2.0` | Dashboard redesign + Top 10 missing updates chart; installer: apt/distro layout support (env-file, distro venvs, built-SPA console), verified restart prompt + uwsgi/gunicorn unit detection, route smoke check |
+| `v1.3.0` | On-demand actions: scan/install selected machines via core deployment packages (new Actions tab, `WinupdAction` model + throttled action API, `winupd-action.ps1` runner, update-notice banner on the dashboard) |
 
 ## Project layout
 
