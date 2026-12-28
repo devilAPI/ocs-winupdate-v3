@@ -1,4 +1,4 @@
-// Windows Update page: dashboard, machines, update history tabs.
+// Windows Update page: dashboard, machines, update history, actions, settings.
 //
 // Per-tab permissions (lib/tabPermissions.js): each tab requires its own
 // backend permissions - dashboard needs state+item, machines needs state,
@@ -27,12 +27,15 @@ export async function createComponent(api) {
 	const WinupdHistory = await HistoryMod.createComponent(api)
 	const ActionsMod = await api.importModule("/extensions/winupdate/components/WinupdActions.js")
 	const WinupdActions = await ActionsMod.createComponent(api)
+	const SettingsMod = await api.importModule("/extensions/winupdate/components/WinupdSettings.js")
+	const WinupdSettings = await SettingsMod.createComponent(api)
 
 	const TABS = [
 		{ key: "dashboard", label: "winupdate.tab_dashboard" },
 		{ key: "machines", label: "winupdate.tab_machines" },
 		{ key: "history", label: "winupdate.tab_history" },
 		{ key: "actions", label: "winupdate.tab_actions" },
+		{ key: "settings", label: "winupdate.tab_settings" },
 	]
 
 	return {
@@ -46,6 +49,7 @@ export async function createComponent(api) {
 			WinupdMachines,
 			WinupdHistory,
 			WinupdActions,
+			WinupdSettings,
 		},
 
 		data() {
@@ -146,6 +150,7 @@ export async function createComponent(api) {
 						<WinupdMachines v-else-if="activeTab === 'machines'" />
 						<WinupdHistory v-else-if="activeTab === 'history'" />
 						<WinupdActions v-else-if="activeTab === 'actions'" />
+						<WinupdSettings v-else-if="activeTab === 'settings'" />
 					</template>
 				</div>
 			</div>

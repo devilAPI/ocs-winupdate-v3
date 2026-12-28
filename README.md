@@ -89,7 +89,8 @@ pass, or immediately after an authorized manual ingest.
   exists on GitHub, linking straight to it (installed version from the
   extension registry; GitHub check is cached for an hour and fails
   silently when offline).
-- A **Version & updates** card on the dashboard reports the backend version
+- A **Settings** tab (version + deployment diagnostics + links). Its
+  **Version & updates** card reports the backend version
   (what the application server actually loaded), the console version of the
   bundle in the browser (`lib/version.js`, kept in step with `extension.json`
   by a test) and the latest GitHub release, with a **Check for updates**
@@ -98,6 +99,11 @@ pass, or immediately after an authorized manual ingest.
   updated, server not restarted) and *console and backend differ* (same
   cause, caught earlier) - which is how a half-finished deployment becomes
   visible instead of silently serving stale code.
+- The same tab shows the three core knobs that decide whether an on-demand
+  action ever runs (deployment enabled, agent inventory frequency, command
+  execution timeout) and warns when a value is set so low that a Windows
+  Update install will be aborted by the agent — the exact situation that
+  leaves an action sitting at "pending" with no explanation.
 - The asset-detail tab is injected only for users holding the winupdate view
   permissions (sync cache fast path, authoritative `myaccount` recheck on a
   cache miss, fail closed) and survives out-of-order base/categories
@@ -229,6 +235,7 @@ Endpoints live under `/winupdate/` at the backend root (the extension’s
 | `actions/` | GET | Action history with per-action success/pending/error result summary |
 | `actions/` | POST | Create a scan/install action: `{kind, asset_ids}` (max 50 visible assets, throttled) |
 | `actions/{id}/` | GET | Single action with its result summary |
+| `settings/` | GET | Read-only diagnostics: extension version, core deployment knobs, agent frequency (any authenticated user; no inventory data) |
 | `actions/{id}/` | DELETE | Delete the action and only the `WinUpd ` deployment package it created |
 
 List pages default to 100 rows and are capped at 1000. Dashboard machines have
@@ -363,6 +370,7 @@ worker-claim and export architecture.
 | `v1.2.0` | Dashboard redesign + Top 10 missing updates chart; installer: apt/distro layout support (env-file, distro venvs, built-SPA console), verified restart prompt + uwsgi/gunicorn unit detection, route smoke check |
 | `v1.3.0` | On-demand actions: scan/install selected machines via core deployment packages (new Actions tab, `WinupdAction` model + throttled action API, `winupd-action.ps1` runner, update-notice banner on the dashboard) |
 | `v1.3.1` | Installer hardening: restarts that cannot be performed/verified no longer roll back a completed install (SysV/forking units like the Debian uwsgi wrapper are accepted); deterministic snapshot ordering (no more false "content differs" in recovery) + JSON-column snapshot support; systemd unit ownership no longer overmatches `/usr` units on system-python backends; bounded interactive restart prompt. Frontend: the core "No inventory data available" fallback is hidden in the asset tab at any wrapper depth (Vue rewrites the pane class; the rule now keys on the data attribute) |
+| `v1.5.0` | Settings tab: version/update card moved there from the dashboard (backend/console/latest + manual check), plus read-only core deployment diagnostics (`GET /winupdate/settings/`) that explain pending actions — deployment disabled, agent frequency, execution timeout too short for installs — and a links card |
 | `v1.4.0` | Update-check logic aligned with the sibling pkgmgr extension: shared `fetchLatestRelease({ force })` lookup, a Version & updates card on the dashboard (backend / console / latest release, manual cache-bypassing check) and a console-version test that keeps `lib/version.js` in step with `extension.json` |
 
 ## Project layout

@@ -341,43 +341,6 @@ export async function createComponent(api) {
 						</div>
 					</div>
 				</div>
-					<div class="card mt-3">
-						<div class="card-header">{{ $t('winupdate.version_title') }}</div>
-						<div class="card-body">
-							<dl class="row mb-2">
-								<dt class="col-sm-4">{{ $t('winupdate.version_installed') }}</dt>
-								<dd class="col-sm-8">
-									{{ installedVersion || $t('winupdate.version_unknown') }}
-									<span class="text-muted small d-block">{{ $t('winupdate.version_backend_hint') }}</span>
-								</dd>
-								<dt class="col-sm-4">{{ $t('winupdate.version_console') }}</dt>
-								<dd class="col-sm-8">{{ consoleVersion || $t('winupdate.version_unknown') }}</dd>
-								<dt class="col-sm-4">{{ $t('winupdate.version_latest') }}</dt>
-								<dd class="col-sm-8">
-									<span v-if="checkingUpdate" class="text-muted">{{ $t('winupdate.version_checking') }}</span>
-									<span v-else-if="latestRelease">{{ latestRelease.version }}</span>
-									<span v-else-if="updateChecked" class="text-warning">{{ $t('winupdate.version_check_failed') }}</span>
-									<span v-else class="text-muted">{{ $t('winupdate.version_unknown') }}</span>
-								</dd>
-							</dl>
-							<p v-if="updateInfoMessage" class="mb-2" :class="updateInfoClass">{{ updateInfoMessage }}</p>
-							<div class="d-flex gap-2 flex-wrap align-items-center">
-								<button
-									class="btn btn-secondary btn-sm"
-									:disabled="checkingUpdate"
-									@click="refreshUpdateInfo(true)"
-								>
-									{{ $t('winupdate.version_check_now') }}
-								</button>
-								<a
-									v-if="latestRelease"
-									:href="latestRelease.url"
-									target="_blank"
-									rel="noopener"
-								>{{ $t('winupdate.view_on_github') }}</a>
-							</div>
-						</div>
-					</div>
 			</div>
 		`,
 	}

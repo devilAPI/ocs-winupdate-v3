@@ -8,6 +8,7 @@ from .views import (
     WinupdItemsExportView,
     WinupdItemViewSet,
     WinupdMachinesExportView,
+    WinupdSettingsView,
     WinupdStateViewSet,
 )
 
@@ -20,6 +21,7 @@ urlpatterns = [
     # custom action paths must be registered BEFORE the router include:
     # the router detail route would otherwise swallow them
     path("dashboard/", WinupdDashboardView.as_view(), name="winupdate-dashboard"),
+    path("settings/", WinupdSettingsView.as_view(), name="winupdate-settings"),
     path("ingest/", WinupdIngestView.as_view(), name="winupdate-ingest"),
     path(
         "machines/export/",

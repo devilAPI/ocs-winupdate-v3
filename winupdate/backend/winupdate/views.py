@@ -23,6 +23,7 @@ from django.http import StreamingHttpResponse
 from rest_framework import serializers, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import LimitOffsetPagination
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
@@ -327,6 +328,81 @@ class WinupdItemViewSet(AssetScopeMixin, viewsets.ReadOnlyModelViewSet):
         return qs
 
 
+def _installed_version():
+    """Version of this extension from the core registry ("" when unknown).
+
+    Read-only and defensive: a registry that is missing (or not migrated) must
+    never break a console request, so every failure resolves to "".
+    """
+    try:
+        from django.apps import apps
+
+        extension_model = apps.get_model("extension", "Extension")
+        registry_row = extension_model.objects.filter(django_app="winupdate").first()
+        return str(getattr(registry_row, "version", "") or "") if registry_row else ""
+    except Exception:
+        logger.debug("winupdate: could not read the registry version")
+        return ""
+
+
+def _core_config(name):
+    """Return the parsed core config rows of `name` as {item_name: value}.
+
+    Core stores the agent/deployment settings as a JSON list of
+    {name, value, ...} items in config.Config. Missing rows or an unexpected
+    shape resolve to {} so the settings endpoint degrades instead of failing.
+    """
+    try:
+        from config.models import Config
+
+        row = Config.objects.filter(name=name).first()
+        if row is None or not isinstance(row.value, list):
+            return {}
+        return {
+            item["name"]: item.get("value")
+            for item in row.value
+            if isinstance(item, dict) and item.get("name")
+        }
+    except Exception:
+        logger.debug("winupdate: could not read core config %r", name)
+        return {}
+
+
+class WinupdSettingsView(APIView):
+    """Read-only diagnostics for the Settings tab.
+
+    Returns what an operator needs to diagnose the two failure modes this
+    extension cannot otherwise explain: a deployment that never reaches the
+    agents (deployment disabled, long inventory frequency) and a console
+    running different code than the application server (version mismatch).
+
+    Deliberately readable by any authenticated user: it exposes the extension
+    version and three core deployment knobs, never inventory or asset data.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        deployment = _core_config("deployment")
+        agent = _core_config("agent")
+        return Response(
+            {
+                "installed_version": _installed_version(),
+                "deployment": {
+                    "enabled": deployment.get("enabled"),
+                    "execution_timeout": deployment.get("execution_timeout"),
+                    "deployment_timeout": deployment.get("deployment_timeout"),
+                    "auto_retry": deployment.get("auto_retry"),
+                    "max_retry": deployment.get("max_retry"),
+                    "period_latency": deployment.get("period_latency"),
+                },
+                "agent": {
+                    "frequency_hours": agent.get("frequency"),
+                },
+            }
+        )
+
+
 class WinupdDashboardView(APIView):
     """Aggregate dashboard: bounded machine page, status distribution, recent failures.
 
@@ -417,19 +493,7 @@ class WinupdDashboardView(APIView):
         # Installed extension version from the registry (empty string when
         # unknown); the console compares it against the latest GitHub
         # release for the update notice.
-        installed_version = ""
-        try:
-            from django.apps import apps
-
-            extension_model = apps.get_model("extension", "Extension")
-            registry_row = extension_model.objects.filter(
-                django_app="winupdate"
-            ).first()
-            installed_version = (
-                str(getattr(registry_row, "version", "") or "") if registry_row else ""
-            )
-        except Exception:
-            logger.debug("winupdate: could not read the registry version")
+        installed_version = _installed_version()
         return Response(
             {
                 "machines": machines,

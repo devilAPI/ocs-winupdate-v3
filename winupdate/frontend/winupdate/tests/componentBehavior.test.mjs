@@ -604,7 +604,7 @@ test("WinupdPage cache fast path authorizes all tabs without a myaccount call", 
 	await ctx.checkPermissions()
 	assert.deepEqual(
 		ctx.visibleTabs.map((t) => t.key),
-		["dashboard", "machines", "history", "actions"]
+		["dashboard", "machines", "history", "actions", "settings"]
 	)
 	assert.equal(ctx.activeTab, "dashboard")
 	assert.equal(ctx.canView, true)
@@ -621,8 +621,8 @@ test("WinupdPage myaccount gate filters tabs per permission", async () => {
 	await ctx.checkPermissions()
 	assert.deepEqual(
 		ctx.visibleTabs.map((t) => t.key),
-		["machines"],
-		"state-only user gets machines only (dashboard needs state+item)"
+		["machines", "settings"],
+		"state-only user gets machines + settings (dashboard needs state+item)"
 	)
 	assert.equal(ctx.activeTab, "machines")
 	assert.equal(ctx.canView, true)
@@ -651,7 +651,7 @@ test("WinupdPage honors an authorized requested tab, else first authorized", asy
 		assert.equal(ctx.activeTab, "machines")
 		assert.deepEqual(
 			ctx.visibleTabs.map((t) => t.key),
-			["machines"]
+			["machines", "settings"]
 		)
 	}
 })

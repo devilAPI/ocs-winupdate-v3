@@ -7,12 +7,17 @@
 // - dashboard: aggregates machine state AND item statistics
 // - machines:  per-machine state list
 // - history:   update item list
+// - settings:  version + deployment diagnostics (state view)
 export const WINUPDATE_TAB_PERMISSIONS = {
 	dashboard: ["winupdate_view_winupdstate", "winupdate_view_winupditem"],
 	machines: ["winupdate_view_winupdstate"],
 	history: ["winupdate_view_winupditem"],
 	// the tab lists machines (state view) and the actions themselves
 	actions: ["winupdate_view_winupdstate", "winupdate_view_winupdaction"],
+	// settings shows the extension version and core deployment knobs - no
+	// asset data, but it still requires the state view permission so a user
+	// with no WinUpdate rights keeps getting the clean "no permission" page
+	settings: ["winupdate_view_winupdstate"],
 }
 
 // Union of every tab's permissions. The localStorage permission cache fast
