@@ -135,6 +135,13 @@ EOF
           timeout 60 bash "$INSTALL_SH" --backend "$FAKE/backend" \
             --extensions-dir "$FAKE/ext" --python "$FAKE_PY" --no-frontend "$@" 2>&1 )
     }
+    # like run_fake but WITHOUT --no-frontend, so console detection runs
+    # (dry-run only: nothing is ever deployed)
+    run_fake_fe() {
+        ( cd "$FAKE/backend" && PYTHONPATH="$OCS_TESTBED_PYTHONPATH" \
+          timeout 60 bash "$INSTALL_SH" --backend "$FAKE/backend" \
+            --extensions-dir "$FAKE/ext" --python "$FAKE_PY" "$@" 2>&1 )
+    }
     # fresh layout: no marker, empty database
     out="$(run_fake --dry-run)"; rc=$?
     if [ "$rc" -eq 0 ] && echo "$out" | grep -q "fresh install: no prior WinUpdate state"; then
@@ -182,6 +189,51 @@ EOF
         ok "T5.7 symlinked venv python keeps its venv path"
     else
         bad "T5.7 symlinked venv python keeps its venv path (rc=$rc: $(echo "$out" | tail -3))"
+    fi
+
+    # T5.8: an explicit --env-file that does not exist is a clear fatal error
+    out="$(run_fake --dry-run --env-file "$WORK/does-not-exist.env")"; rc=$?
+    if [ "$rc" -eq 1 ] && echo "$out" | grep -q -- "--env-file '$WORK/does-not-exist.env' is not readable"; then
+        ok "T5.8 explicit --env-file is required to be readable"
+    else
+        bad "T5.8 explicit --env-file is required to be readable (rc=$rc)"
+    fi
+
+    # T5.9: a backend-side .env is auto-probed and sourced (exported) before
+    # settings discovery
+    printf 'WINUPDATE_ENV_PROBE=from-env-file\n' > "$FAKE/backend/.env"
+    out="$(run_fake --dry-run)"; rc=$?
+    if [ "$rc" -eq 0 ] && echo "$out" | grep -q "env file: $FAKE/backend/.env"; then
+        ok "T5.9 backend .env is auto-probed and sourced"
+    else
+        bad "T5.9 backend .env is auto-probed and sourced (rc=$rc: $(echo "$out" | tail -3))"
+    fi
+    rm -f "$FAKE/backend/.env"
+
+    # T5.10: built-SPA console layout - extensions/ directly (no public/)
+    mkdir -p "$FAKE/console/extensions"
+    out="$(run_fake_fe --dry-run --console "$FAKE/console")"; rc=$?
+    if [ "$rc" -eq 0 ] && echo "$out" | grep -q "extensions at $FAKE/console/extensions"; then
+        ok "T5.10 built-SPA console layout (extensions/ without public/) is detected"
+    else
+        bad "T5.10 built-SPA console layout detected (rc=$rc: $(echo "$out" | tail -3))"
+    fi
+
+    # T5.11: --console accepts the extensions folder itself
+    out="$(run_fake_fe --dry-run --console "$FAKE/console/extensions")"; rc=$?
+    if [ "$rc" -eq 0 ] && echo "$out" | grep -q "extensions at $FAKE/console/extensions"; then
+        ok "T5.11 --console accepts the extensions folder itself"
+    else
+        bad "T5.11 --console accepts the extensions folder itself (rc=$rc: $(echo "$out" | tail -3))"
+    fi
+
+    # T5.12: a python discovery failure lists every candidate tried
+    out="$(run_fake --dry-run --python "$WORK/not-a-python")"; rc=$?
+    if [ "$rc" -eq 1 ] && echo "$out" | grep -q "tried:" \
+        && echo "$out" | grep -q "explicit --python $WORK/not-a-python"; then
+        ok "T5.12 python discovery failure lists the candidates tried"
+    else
+        bad "T5.12 python discovery failure lists the candidates tried (rc=$rc)"
     fi
 fi
 

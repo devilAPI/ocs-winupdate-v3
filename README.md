@@ -12,7 +12,7 @@ state — as a native Django + DRF + Vue extension, without core modifications.
 [![License: GPLv2](https://img.shields.io/badge/license-GPLv2-green)](LICENSE)
 [![Backend](https://img.shields.io/badge/backend-Django%20%2B%20DRF-092e20)](https://www.django.com/)
 [![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](https://vuejs.org/)
-[![Tests](https://img.shields.io/badge/tests-127%20backend%20%2B%20110%20frontend%20%2B%2078%20installer-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-127%20backend%20%2B%20110%20frontend%20%2B%2083%20installer-brightgreen)](#testing)
 
 *Django + DRF backend · Vue 3 console module · PowerShell collector · zero core modifications*
 
@@ -111,8 +111,17 @@ source /path/to/your/ocs-env.sh
 ```
 
 The installer auto-detects non-standard layouts and supports explicit
-`--backend`, `--python`, `--console`, `--extensions-dir` and `--systemd-unit`
-overrides (or their `OCS_*` environment equivalents).
+`--backend`, `--python`, `--console`, `--extensions-dir`, `--env-file` and
+`--systemd-unit` overrides (or their `OCS_*` environment equivalents).
+
+**APT/distro layouts** are supported: venvs under
+`/usr/lib/ocsinventory-backend/venv` (and siblings) are probed, env-style
+shebangs (`#!/usr/bin/env python3`) in wrapper scripts resolve through
+`PATH`, the console may be a built SPA with `extensions/` directly (no
+`public/` — `--console` accepts the root or the extensions folder itself),
+and `--env-file /usr/share/ocsinventory-backend/.env` (auto-probed in common
+locations) supplies the DB credentials before any Django settings are
+loaded. Python discovery failures print every candidate tried.
 
 **Upgrades require a maintenance window.** Stop application writers, then run:
 
@@ -230,7 +239,7 @@ pwsh -File tests/collector/test_functions.ps1
 pwsh -File tests/collector/test_script.ps1 -OutDir /tmp/winupdate-collector-out
 python tests/collector/verify_outputs.py /tmp/winupdate-collector-out
 
-# Installer: 78 lifecycle/security tests + 4 adversarial health checks
+# Installer: 83 lifecycle/security tests + 4 adversarial health checks
 bash installer/tests/run_self_tests.sh
 python installer/tests/health_security_tests.py
 

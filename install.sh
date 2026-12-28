@@ -35,9 +35,15 @@
 #
 # Options:
 #   --backend DIR      OCS backend root (contains manage.py)   [$OCS_BACKEND_DIR, auto]
-#   --console DIR      console/frontend root (contains public/) [$OCS_CONSOLE_DIR, auto]
+#   --console DIR      console root (contains extensions/ or public/extensions/),
+#                      or the extensions folder itself      [$OCS_CONSOLE_DIR, auto]
 #   --python PATH      python interpreter of the OCS venv        [$OCS_PYTHON, auto]
 #   --extensions-dir DIR   backend EXTENSIONS_DIR override      [read from Django settings]
+#   --env-file FILE    environment file with the server's DB credentials,
+#                      sourced (exported) before any Django settings probe;
+#                      on apt hosts pass e.g.
+#                      /usr/share/ocsinventory-backend/.env     [$OCS_ENV_FILE,
+#                      auto-probed in common locations when unset]
 #   --no-frontend      skip deploying the console module
 #   --restart          restart the app server after install
 #                      (matching runserver, or the explicit --systemd-unit)
@@ -97,6 +103,7 @@ OPT_CONSOLE="${OCS_CONSOLE_DIR:-}"
 OPT_PYTHON="${OCS_PYTHON:-}"
 OPT_EXTDIR=""
 OPT_SYSTEMD_UNIT="${OCS_SYSTEMD_UNIT:-}"
+OPT_ENV_FILE="${OCS_ENV_FILE:-}"
 # Writer-fencing attestation for upgrades (flag or environment).
 MAINTENANCE_CONFIRMED="${OCS_MAINTENANCE_CONFIRMED:-}"
 case "$MAINTENANCE_CONFIRMED" in
@@ -113,6 +120,7 @@ while [ $# -gt 0 ]; do
         --python)        OPT_PYTHON="$2"; shift 2 ;;
         --extensions-dir) OPT_EXTDIR="$2"; shift 2 ;;
         --systemd-unit)  OPT_SYSTEMD_UNIT="$2"; shift 2 ;;
+        --env-file)      OPT_ENV_FILE="$2"; shift 2 ;;
         --maintenance-confirmed) MAINTENANCE_CONFIRMED=1; shift ;;
         --no-frontend)   SKIP_FRONTEND=1; shift ;;
         --restart)       RESTART=1; shift ;;
@@ -165,26 +173,85 @@ find_backend() {
 }
 
 # --- python: prefer an interpreter that can actually import Django
+# PY_TRIED collects every candidate that was probed so the failure message
+# can show exactly what was tried (one per line).
+PY_TRIED=""
+
+_python_usable() {  # _python_usable <candidate> -> 0 when it imports Django
+    local candidate="$1"
+    [ -n "$candidate" ] || return 1
+    command -v "$candidate" >/dev/null 2>&1 || return 1
+    "$candidate" -c 'import django' >/dev/null 2>&1
+}
+
+# Candidates from an executable wrapper script's shebang line. Handles both
+# absolute shebangs (#!/opt/venv/bin/python) and env-style ones
+# (#!/usr/bin/env python3): the literal '/usr/bin/env python3' is NOT an
+# executable - the interpreter name after 'env' must be resolved via PATH.
+_shebang_pythons() {  # _shebang_pythons <script> -> prints candidate paths
+    local script="$1" first interpreter rest
+    [ -f "$script" ] && [ -x "$script" ] || return 0
+    first="$(head -n1 "$script" 2>/dev/null || true)"
+    case "$first" in
+        '#!'*) ;;
+        *) return 0 ;;
+    esac
+    rest="${first#\#!}"
+    rest="${rest# *}"
+    rest="${rest%$'\r'}"
+    case "$rest" in
+        /usr/bin/env\ *|/bin/env\ *|env\ *)
+            interpreter="${rest#*env }"
+            interpreter="${interpreter%% *}"
+            command -v "$interpreter" 2>/dev/null || true
+            ;;
+        /*)
+            printf '%s\n' "${rest%% *}"
+            ;;
+    esac
+    return 0
+}
+
 find_python() {
+    local candidate dir parent
     if [ -n "$OPT_PYTHON" ]; then
-        if [ -x "$OPT_PYTHON" ] && "$OPT_PYTHON" -c 'import django' >/dev/null 2>&1; then
+        PY_TRIED="explicit --python $OPT_PYTHON"
+        if _python_usable "$OPT_PYTHON"; then
             PY="$OPT_PYTHON"
             return 0
         fi
         return 1
     fi
-    local candidate
     local -a candidates=()
     # a venv sibling of the backend is the usual v3 layout
-    local parent dir
     parent="$(dirname "$BACKEND_DIR")"
     for dir in "$parent"/*; do
         [ -x "$dir/bin/python" ] && candidates+=("$dir/bin/python")
     done
     [ -n "${VIRTUAL_ENV:-}" ] && candidates+=("$VIRTUAL_ENV/bin/python")
-    candidates+=("$BACKEND_DIR/venv/bin/python" "$BACKEND_DIR/.venv/bin/python" python3)
+    candidates+=(
+        "$BACKEND_DIR/venv/bin/python"
+        "$BACKEND_DIR/.venv/bin/python"
+        # distro layouts (e.g. apt packages): the venv lives outside the
+        # backend tree
+        /usr/lib/ocsinventory-backend/venv/bin/python
+        /usr/share/ocsinventory-backend/venv/bin/python
+        /usr/local/ocsinventory-backend/venv/bin/python
+        /opt/venv/bin/python
+    )
+    # wrapper/service scripts may point at the interpreter via their shebang
+    while IFS= read -r candidate; do
+        [ -n "$candidate" ] && candidates+=("$candidate")
+    done < <(_shebang_pythons /usr/bin/ocsinventory-backend 2>/dev/null)
+    while IFS= read -r candidate; do
+        [ -n "$candidate" ] && candidates+=("$candidate")
+    done < <(_shebang_pythons /usr/local/bin/ocsinventory-backend 2>/dev/null)
+    # last resort: the system interpreter (rarely has Django installed, but
+    # it is the documented fallback and appears in the tried list)
+    candidates+=(python3)
     for candidate in "${candidates[@]}"; do
-        if "$candidate" -c 'import django' >/dev/null 2>&1; then
+        PY_TRIED="${PY_TRIED}${PY_TRIED:+$'\n'}${candidate}"
+        if _python_usable "$candidate"; then
             PY="$candidate"
             return 0
         fi
@@ -213,36 +280,51 @@ EOF
     return 1
 }
 
-# --- console root: a dir containing public/extensions
+# --- console root: a dir with the extensions folder, either directly
+# (built-SPA/apt layout) or under public/ (vite dev layout). CONSOLE_EXT_DIR
+# is where extension frontends are deployed; --console accepts the console
+# root OR the extensions folder itself.
 find_console() {
+    local candidate dir extroot
     if [ -n "$OPT_CONSOLE" ]; then
-        [ -d "$OPT_CONSOLE/public/extensions" ] || return 1
-        CONSOLE_DIR="$(cd "$OPT_CONSOLE" && pwd)"
-        return 0
+        for extroot in "$OPT_CONSOLE/public/extensions" "$OPT_CONSOLE/extensions" "$OPT_CONSOLE"; do
+            if [ -d "$extroot" ]; then
+                CONSOLE_DIR="$(cd "$OPT_CONSOLE" && pwd)"
+                CONSOLE_EXT_DIR="$(cd "$extroot" && pwd)"
+                return 0
+            fi
+        done
+        return 1
     fi
-    local candidate
     local -a candidates=()
     candidates+=(
         "/opt/OCSInventory-Server-Frontend-Rework"
         "/opt/ocsinventory/console"
         "/var/www/ocsinventory/console"
+        "/usr/share/ocsinventory/console"
         "/usr/local/share/ocsinventory/console"
         "$HOME/OCSInventory-Server-Frontend-Rework"
         "$SCRIPT_DIR/../.."          # vendored inside another repo
     )
     for candidate in "${candidates[@]}"; do
-        if [ -d "$candidate/public/extensions" ]; then
-            CONSOLE_DIR="$(cd "$candidate" && pwd)"
-            return 0
-        fi
+        for extroot in "$candidate/public/extensions" "$candidate/extensions"; do
+            if [ -d "$extroot" ]; then
+                CONSOLE_DIR="$(cd "$candidate" && pwd)"
+                CONSOLE_EXT_DIR="$(cd "$extroot" && pwd)"
+                return 0
+            fi
+        done
     done
-    # last resort: any sibling dir of the backend with public/extensions
-    local dir
+    # last resort: any sibling dir of the backend with an extensions folder,
+    # under public/ (vite dev) or directly (built SPA / apt layout)
     for dir in "$(dirname "$BACKEND_DIR")"/*/; do
-        if [ -d "$dir/public/extensions" ]; then
-            CONSOLE_DIR="$(cd "$dir" && pwd)"
-            return 0
-        fi
+        for extroot in "${dir}public/extensions" "${dir}extensions"; do
+            if [ -d "$extroot" ]; then
+                CONSOLE_DIR="$(cd "$dir" && pwd)"
+                CONSOLE_EXT_DIR="$(cd "$extroot" && pwd)"
+                return 0
+            fi
+        done
     done
     return 1
 }
@@ -279,6 +361,10 @@ pid_in_list() {  # pid_in_list <pid> <space-separated-list>
 runserver_argv() {  # NUL-safe argv read; works without mapfile -d
     RUNSERVER_ARGV=()
     local arg
+    # /proc read race: the process may exit between the pgrep listing and
+    # this read. A vanished/unreadable cmdline must be a clean "not owned"
+    # (return 1), never an unhandled redirection failure under set -e.
+    [ -r "/proc/$1/cmdline" ] || return 1
     while IFS= read -r -d '' arg; do RUNSERVER_ARGV+=("$arg"); done < "/proc/$1/cmdline"
     [ "${#RUNSERVER_ARGV[@]}" -gt 0 ]
 }
@@ -783,10 +869,47 @@ EOF
 fi
 ok "backend: $BACKEND_DIR"
 
+# --- environment file: settings discovery requires the server's DB
+# credentials. Source it (exported, so the Python probes inherit it) BEFORE
+# any Django settings are loaded. Explicit --env-file wins; otherwise common
+# locations are probed. A missing/unreadable EXPLICIT file is fatal - a
+# silently missing DB env would only fail later, after writes.
+ENV_FILE_OK=""
+source_env_file() {  # source_env_file <path> <explicit: 0|1>
+    local file="$1" explicit="$2"
+    if [ ! -r "$file" ]; then
+        if [ "$explicit" -eq 1 ]; then
+            echo "FAIL  --env-file '$file' is not readable" >&2
+            exit 1
+        fi
+        return 1
+    fi
+    set -a
+    # shellcheck disable=SC1090
+    . "$file"
+    set +a
+    ok "env file: $file (exported before settings discovery)"
+    ENV_FILE_OK="$file"
+    return 0
+}
+if [ -n "$OPT_ENV_FILE" ]; then
+    source_env_file "$OPT_ENV_FILE" 1
+else
+    for candidate in \
+        "$BACKEND_DIR/.env" \
+        /usr/share/ocsinventory-backend/.env \
+        /etc/ocsinventory-backend/.env \
+        /usr/lib/ocsinventory-backend/.env; do
+        source_env_file "$candidate" 0 && break
+    done
+fi
+
 if ! find_python; then
     cat >&2 <<EOF
 FAIL  no usable python interpreter found (need one that can import Django).
       Pass the venv python explicitly: ./install.sh --python /opt/venv/bin/python
+      tried:
+$(printf '%s\n' "$PY_TRIED" | sed 's/^/        /')
 EOF
     exit 1
 fi
@@ -954,9 +1077,9 @@ fi
 FRONTEND_TARGET=""
 if [ "$SKIP_FRONTEND" -eq 0 ]; then
     if find_console; then
-        ok "console: $CONSOLE_DIR"
-        FRONTEND_TARGET="$CONSOLE_DIR/public/extensions/$EXT_NAME"
-        [ -w "$CONSOLE_DIR/public/extensions" ] || die "no write permission in $CONSOLE_DIR/public/extensions"
+        ok "console: $CONSOLE_DIR (extensions at $CONSOLE_EXT_DIR)"
+        FRONTEND_TARGET="$CONSOLE_EXT_DIR/$EXT_NAME"
+        [ -w "$CONSOLE_EXT_DIR" ] || die "no write permission in $CONSOLE_EXT_DIR"
     else
         die "console not found; pass --console or explicitly use --no-frontend"
     fi
@@ -1175,6 +1298,54 @@ if deployed and applied != deployed:
     problems.append(
         "applied migrations %s do not match deployed code %s" % (applied, deployed)
     )
+
+# Route smoke check: every named URL of this extension must be reversible.
+# reverse(name) alone can NEVER resolve detail routes (they need a pk), so a
+# bare reverse must not be the only attempt - that false-failed healthy
+# installs before. Fallback chain per route name:
+#   bare reverse -> reverse(kwargs={"pk": 1}) -> reverse(args=[1])
+from django.urls import NoReverseMatch, get_resolver, reverse
+
+def _iter_names(resolver):
+    for pattern in resolver.url_patterns:
+        name = getattr(pattern, "name", None)
+        if name:
+            yield name
+        nested = getattr(pattern, "url_patterns", None)
+        if nested:
+            try:
+                yield from _iter_names(pattern)
+            except (ImportError, AttributeError):
+                pass
+
+try:
+    all_names = [n for n in _iter_names(get_resolver()) if ext_name in n or "winupd" in n]
+except Exception as exc:  # pragma: no cover - defensive: never crash verify
+    all_names = []
+    problems.append("route smoke check could not enumerate URL names: %s" % exc)
+if len(set(all_names)) < 2:
+    problems.append(
+        "route smoke check found %d extension route name(s) - expected the "
+        "list and detail routes of machines/items" % len(set(all_names))
+    )
+for name in sorted(set(all_names)):
+    resolved = False
+    for attempt in ("bare", "kwargs", "args"):
+        try:
+            if attempt == "bare":
+                reverse(name)
+            elif attempt == "kwargs":
+                reverse(name, kwargs={"pk": 1})
+            else:
+                reverse(name, args=[1])
+            resolved = True
+            break
+        except NoReverseMatch:
+            continue
+        except Exception:
+            break
+    if not resolved:
+        problems.append("route '%s' does not reverse (bare, pk kwarg or pk arg)" % name)
 if problems:
     for p in problems:
         print("VERIFY-FAIL: %s" % p)
