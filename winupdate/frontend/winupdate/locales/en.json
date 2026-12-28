@@ -42,6 +42,9 @@
     "machine_section_title": "Windows Update",
     "invalid_asset_id": "Asset ID must be a positive integer",
     "asset_name": "Machine",
-    "no_data_for_machine": "This machine has not reported Windows Update data yet."
+    "no_data_for_machine": "This machine has not reported Windows Update data yet.",
+    "update_available": "WinUpdate {version} is available — you are running {installed}.",
+    "view_on_github": "View on GitHub",
+    "dismiss": "Dismiss"
   }
 }

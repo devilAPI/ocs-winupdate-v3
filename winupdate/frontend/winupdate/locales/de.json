@@ -42,6 +42,9 @@
     "machine_section_title": "Windows Update",
     "invalid_asset_id": "Asset-ID muss eine positive Ganzzahl sein",
     "asset_name": "Maschine",
-    "no_data_for_machine": "Diese Maschine hat noch keine Windows-Update-Daten gemeldet."
+    "no_data_for_machine": "Diese Maschine hat noch keine Windows-Update-Daten gemeldet.",
+    "update_available": "WinUpdate {version} ist verfügbar — Sie verwenden {installed}.",
+    "view_on_github": "Auf GitHub ansehen",
+    "dismiss": "Schließen"
   }
 }

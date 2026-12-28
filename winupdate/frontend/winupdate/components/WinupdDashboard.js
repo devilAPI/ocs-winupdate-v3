@@ -5,6 +5,7 @@
 // protection (lib/request.js). The per-machine list the endpoint may return
 // is intentionally not stored: the dashboard only renders the aggregates.
 import { LatestRequestGate, requestWithRetry } from "../lib/request.js"
+import { checkForUpdate } from "../lib/updateCheck.js"
 
 // semantic status colors (one distinct color per known status; neutral
 // gray for anything unknown) and localized label keys
@@ -42,6 +43,10 @@ export async function createComponent(api) {
 				statusCounts: {},
 				recentFailed: [],
 				topMissing: [],
+				// update notice: installed version + newer GitHub release
+				installedVersion: "",
+				updateAvailable: null,
+				updateDismissed: false,
 			}
 		},
 
@@ -128,6 +133,11 @@ export async function createComponent(api) {
 					this.statusCounts = d.status_counts || {}
 					this.recentFailed = d.recent_failed || []
 					this.topMissing = Array.isArray(d.top_missing) ? d.top_missing : []
+					this.installedVersion = String(d.installed_version || "")
+					// best-effort update check; never blocks or breaks the page
+					checkForUpdate(this.installedVersion).then((info) => {
+						this.updateAvailable = info
+					})
 				} catch (e) {
 					if (!this.gate.isCurrent(token)) return
 					this.errormsg = e?.message ?? String(e)
@@ -165,6 +175,27 @@ export async function createComponent(api) {
 				<Loader v-else-if="loading" />
 
 				<div v-else>
+					<div
+						v-if="updateAvailable && !updateDismissed"
+						class="alert alert-info alert-dismissible fade show d-flex align-items-center gap-2"
+						role="alert"
+					>
+						<span>
+							{{ $t('winupdate.update_available', { version: updateAvailable.version, installed: installedVersion }) }}
+						</span>
+						<a
+							:href="updateAvailable.url"
+							target="_blank"
+							rel="noopener"
+							class="alert-link"
+						>{{ $t('winupdate.view_on_github') }}</a>
+						<button
+							type="button"
+							class="btn-close ms-auto"
+							:aria-label="$t('winupdate.dismiss')"
+							@click="updateDismissed = true"
+						></button>
+					</div>
 					<div class="row">
 						<div class="col-md-6">
 							<div class="card h-100">

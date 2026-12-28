@@ -12,7 +12,7 @@ state — as a native Django + DRF + Vue extension, without core modifications.
 [![License: GPLv2](https://img.shields.io/badge/license-GPLv2-green)](LICENSE)
 [![Backend](https://img.shields.io/badge/backend-Django%20%2B%20DRF-092e20)](https://www.django.com/)
 [![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](https://vuejs.org/)
-[![Tests](https://img.shields.io/badge/tests-128%20backend%20%2B%20110%20frontend%20%2B%2093%20installer-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-128%20backend%20%2B%20118%20frontend%20%2B%2093%20installer-brightgreen)](#testing)
 
 *Django + DRF backend · Vue 3 console module · PowerShell collector · zero core modifications*
 
@@ -82,6 +82,10 @@ pass, or immediately after an authorized manual ingest.
 - Server-side Datatables, request abort/generation handling, bounded retries,
   complete filtered exports and a fail-closed synthetic asset tab that
   composes with other extensions such as pkgmgr.
+- The dashboard shows a dismissible update notice when a newer release
+  exists on GitHub, linking straight to it (installed version from the
+  extension registry; GitHub check is cached for an hour and fails
+  silently when offline).
 - The asset-detail tab is injected only for users holding the winupdate view
   permissions (sync cache fast path, authoritative `myaccount` recheck on a
   cache miss, fail closed) and survives out-of-order base/categories
@@ -245,7 +249,7 @@ database rather than inferred from SQLite.
 # Backend: 128 tests (run in an isolated OCS environment)
 python -m pytest extensions/winupdate -q
 
-# Frontend: 110 tests
+# Frontend: 118 tests
 cd winupdate/frontend/winupdate && npm test
 
 # Collector: 109 function checks + 172 full-script checks + independent output verification

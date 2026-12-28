@@ -357,6 +357,8 @@ def test_dashboard_counts_present_items_only(ingested, assets):
     assert response.data["machine_count"] == 2
     total = sum(response.data["status_counts"].values())
     assert total == WinupdItem.objects.filter(present=True).count()
+    # the update notice needs the installed version in every response
+    assert "installed_version" in response.data
 
 
 def test_dashboard_top_missing_updates(ingested, assets):

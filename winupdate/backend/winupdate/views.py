@@ -402,6 +402,22 @@ class WinupdDashboardView(APIView):
         previous_link = (
             _page_link(request, max(0, offset - limit), limit) if offset > 0 else None
         )
+        # Installed extension version from the registry (empty string when
+        # unknown); the console compares it against the latest GitHub
+        # release for the update notice.
+        installed_version = ""
+        try:
+            from django.apps import apps
+
+            extension_model = apps.get_model("extension", "Extension")
+            registry_row = extension_model.objects.filter(
+                django_app="winupdate"
+            ).first()
+            installed_version = (
+                str(getattr(registry_row, "version", "") or "") if registry_row else ""
+            )
+        except Exception:
+            logger.debug("winupdate: could not read the registry version")
         return Response(
             {
                 "machines": machines,
@@ -412,6 +428,7 @@ class WinupdDashboardView(APIView):
                 "status_counts": status_counts,
                 "recent_failed": WinupdItemSerializer(recent_failed, many=True).data,
                 "top_missing": top_missing,
+                "installed_version": installed_version,
             }
         )
 
