@@ -359,6 +359,50 @@ def test_dashboard_counts_present_items_only(ingested, assets):
     assert total == WinupdItem.objects.filter(present=True).count()
 
 
+def test_dashboard_top_missing_updates(ingested, assets):
+    """Top-10 missing updates: failed KBs ranked by distinct machines,
+    capped at 10, empty KBs excluded, non-failed rows ignored."""
+    from extensions.winupdate.views import WinupdDashboardView
+
+    a, b = assets[0], assets[1]
+    # KB1111111 failed on both machines -> rank 1 with machines=2
+    WinupdItem.objects.create(
+        asset=a, kb="KB1111111", title="Update A", status="Failed", date="2026-01-01"
+    )
+    WinupdItem.objects.create(
+        asset=b, kb="KB1111111", title="Update A", status="Failed", date="2026-01-02"
+    )
+    # KB2222222 failed once -> rank 2
+    WinupdItem.objects.create(
+        asset=b, kb="KB2222222", title="Update B", status="Failed", date="2026-01-03"
+    )
+    # succeeded rows and empty-KB failures must not appear
+    WinupdItem.objects.create(
+        asset=b, kb="KB3333333", title="Update C", status="Succeeded", date="2026-01-04"
+    )
+    WinupdItem.objects.create(
+        asset=b, kb="", title="No KB", status="Failed", date="2026-01-05"
+    )
+    admin = User.objects.create_superuser("topadmin", "t@a.a", "pw")
+    request = APIRequestFactory().get("/winupdate/dashboard/")
+    force_authenticate(request, user=admin)
+    response = WinupdDashboardView.as_view()(request)
+    assert response.status_code == 200
+    top = response.data["top_missing"]
+    kbs = [row["kb"] for row in top]
+    assert kbs[0] == "KB1111111", "most-affected KB first"
+    by_kb = {row["kb"]: row for row in top}
+    assert by_kb["KB1111111"]["machines"] == 2
+    assert "KB2222222" in by_kb
+    assert by_kb["KB2222222"]["machines"] == 1
+    assert "KB3333333" not in by_kb, "succeeded updates are not missing"
+    assert all(row["kb"] for row in top), "empty KBs excluded"
+    assert len(top) <= 10
+    # deterministic ordering: machines desc, then kb asc
+    ranks = [(row["machines"], row["kb"]) for row in top]
+    assert ranks == sorted(ranks, key=lambda r: (-r[0], r[1]))
+
+
 def test_malformed_ingest_post_is_a_400(ingested):
     cache.clear()
     admin = User.objects.create_superuser("postvalidation", "v@a.a", "pw")

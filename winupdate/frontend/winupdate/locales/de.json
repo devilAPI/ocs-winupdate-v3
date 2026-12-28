@@ -8,6 +8,7 @@
     "stat_machines": "Meldende Maschinen",
     "stat_pending_reboot": "Maschinen mit ausstehendem Neustart",
     "status_distribution": "Update-Ergebnisse nach Status",
+    "top_missing_title": "Top 10 fehlende Updates (fehlgeschlagene Installationen)",
     "recent_failed": "Kürzlich fehlgeschlagene oder abgebrochene Updates",
     "recent_updates": "Letzte Updates",
     "no_data": "Noch keine Daten",

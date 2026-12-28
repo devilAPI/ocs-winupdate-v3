@@ -24,6 +24,7 @@ export async function createComponent(api) {
 				rebootPendingCount: 0,
 				statusCounts: {},
 				recentFailed: [],
+				topMissing: [],
 			}
 		},
 
@@ -40,6 +41,44 @@ export async function createComponent(api) {
 					// apexcharts reads labels from the options object
 					labels: this.statusLabels,
 					legend: { position: "bottom" },
+				}
+			},
+			// Top 10 missing updates (failed installs): horizontal bar chart,
+			// most-affected KB first (the endpoint returns them pre-sorted).
+			topMissingLabels() {
+				return this.topMissing.map((row) => row.kb)
+			},
+			topMissingSeries() {
+				return [{ name: "machines", data: this.topMissing.map((row) => row.machines) }]
+			},
+			topMissingChartOptions() {
+				return {
+					chart: { type: "bar", toolbar: { show: false } },
+					plotOptions: {
+						bar: { horizontal: true, distributed: false, barHeight: "70%" },
+					},
+					legend: { show: false },
+					xaxis: {
+						categories: this.topMissingLabels,
+						tickAmount: undefined,
+						labels: { trim: true },
+						axisTicks: { show: false },
+					},
+					yaxis: {
+						labels: { maxWidth: 90, trim: true },
+					},
+					tooltip: {
+						// show the update title (not just the KB) on hover
+						custom: ({ dataPointIndex }) => {
+							const row = this.topMissing[dataPointIndex]
+							if (!row) return ""
+							const esc = String(row.title || "").replace(
+								/[&<>"]/g,
+								(c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]
+							)
+							return `<div class="apexcharts-tooltip-title">${row.kb} &middot; ${row.machines}</div><div style="max-width:420px">${esc}</div>`
+						},
+					},
 				}
 			},
 		},
@@ -68,6 +107,7 @@ export async function createComponent(api) {
 					this.rebootPendingCount = d.reboot_pending_count || 0
 					this.statusCounts = d.status_counts || {}
 					this.recentFailed = d.recent_failed || []
+					this.topMissing = Array.isArray(d.top_missing) ? d.top_missing : []
 				} catch (e) {
 					if (!this.gate.isCurrent(token)) return
 					this.errormsg = e?.message ?? String(e)
@@ -128,6 +168,20 @@ export async function createComponent(api) {
 									:series="statusSeries"
 								/>
 								<div v-else class="text-muted">{{ $t('winupdate.no_data') }}</div>
+							</div>
+						</div>
+					</div>
+
+					<div class="col-12" v-if="topMissing.length">
+						<div class="card">
+							<div class="card-header">{{ $t('winupdate.top_missing_title') }}</div>
+							<div class="card-body">
+								<apexchart
+									type="bar"
+									height="320"
+									:options="topMissingChartOptions"
+									:series="topMissingSeries"
+								/>
 							</div>
 						</div>
 					</div>

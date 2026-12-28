@@ -8,6 +8,7 @@
     "stat_machines": "Machines reporting",
     "stat_pending_reboot": "Machines pending reboot",
     "status_distribution": "Update results by status",
+    "top_missing_title": "Top 10 missing updates (failed installs)",
     "recent_failed": "Recent failed or aborted updates",
     "recent_updates": "Recent updates",
     "no_data": "No data yet",

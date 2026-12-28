@@ -18,7 +18,7 @@ from datetime import datetime
 
 from asset.inventory_base.models import InventoryBase
 from asset.inventory_base.scope import AssetScopeMixin, visible_asset_ids_for
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, Min, Q
 from django.http import StreamingHttpResponse
 from rest_framework import serializers, viewsets
 from rest_framework.exceptions import ValidationError
@@ -350,6 +350,26 @@ class WinupdDashboardView(APIView):
             .annotate(n=Count("id"))
             .values_list("status", "n")
         )
+        # Top 10 "missing updates": KBs with the most FAILED installs across
+        # the visible machines (the collector reports history only - a failed
+        # install is the machine missing that update). One row per KB with
+        # the number of DISTINCT machines affected and a representative
+        # (lexicographically smallest) title; deterministic ordering.
+        top_missing = [
+            {
+                "kb": row["kb"],
+                "title": row["title"] or "",
+                "machines": row["machines"],
+            }
+            for row in (
+                items_qs.filter(status__iexact="Failed")
+                .exclude(kb="")
+                .order_by()
+                .values("kb")
+                .annotate(machines=Count("asset", distinct=True), title=Min("title"))
+                .order_by("-machines", "kb")[:10]
+            )
+        ]
         recent_failed = list(
             items_qs.filter(
                 Q(status__iexact="Failed") | Q(status__iexact="Aborted")
@@ -391,6 +411,7 @@ class WinupdDashboardView(APIView):
                 "reboot_pending_count": counts["reboot_pending_count"],
                 "status_counts": status_counts,
                 "recent_failed": WinupdItemSerializer(recent_failed, many=True).data,
+                "top_missing": top_missing,
             }
         )
 

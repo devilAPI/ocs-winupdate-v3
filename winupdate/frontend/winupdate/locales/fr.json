@@ -8,6 +8,7 @@
     "stat_machines": "Machines rapportant",
     "stat_pending_reboot": "Machines en attente de redémarrage",
     "status_distribution": "Résultats des mises à jour par statut",
+    "top_missing_title": "Top 10 des mises à jour manquantes (installations échouées)",
     "recent_failed": "Mises à jour récentes échouées ou interrompues",
     "recent_updates": "Mises à jour récentes",
     "no_data": "Pas encore de données",
