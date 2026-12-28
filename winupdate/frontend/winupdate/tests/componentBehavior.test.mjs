@@ -604,7 +604,7 @@ test("WinupdPage cache fast path authorizes all tabs without a myaccount call", 
 	await ctx.checkPermissions()
 	assert.deepEqual(
 		ctx.visibleTabs.map((t) => t.key),
-		["dashboard", "machines", "history"]
+		["dashboard", "machines", "history", "actions"]
 	)
 	assert.equal(ctx.activeTab, "dashboard")
 	assert.equal(ctx.canView, true)

@@ -11,6 +11,8 @@ export const WINUPDATE_TAB_PERMISSIONS = {
 	dashboard: ["winupdate_view_winupdstate", "winupdate_view_winupditem"],
 	machines: ["winupdate_view_winupdstate"],
 	history: ["winupdate_view_winupditem"],
+	// the tab lists machines (state view) and the actions themselves
+	actions: ["winupdate_view_winupdstate", "winupdate_view_winupdaction"],
 }
 
 // Union of every tab's permissions. The localStorage permission cache fast
@@ -19,6 +21,7 @@ export const WINUPDATE_TAB_PERMISSIONS = {
 export const WINUPDATE_ALL_PERMISSIONS = [
 	"winupdate_view_winupdstate",
 	"winupdate_view_winupditem",
+	"winupdate_view_winupdaction",
 ]
 
 // tabs: [{ key, ... }]; granted: Set or array of permission codenames.

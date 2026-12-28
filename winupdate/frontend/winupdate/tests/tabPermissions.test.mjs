@@ -13,22 +13,26 @@ const TABS = [
 	{ key: "dashboard", label: "winupdate.tab_dashboard" },
 	{ key: "machines", label: "winupdate.tab_machines" },
 	{ key: "history", label: "winupdate.tab_history" },
+	{ key: "actions", label: "winupdate.tab_actions" },
 ]
 const STATE = "winupdate_view_winupdstate"
 const ITEM = "winupdate_view_winupditem"
+const ACTION = "winupdate_view_winupdaction"
 
 const keys = (tabs) => tabs.map((t) => t.key)
 
 test("full permissions authorize every tab", () => {
-	assert.deepEqual(keys(filterAuthorizedTabs(TABS, [STATE, ITEM])), [
+	assert.deepEqual(keys(filterAuthorizedTabs(TABS, [STATE, ITEM, ACTION])), [
 		"dashboard",
 		"machines",
 		"history",
+		"actions",
 	])
 	assert.deepEqual(keys(filterAuthorizedTabs(TABS, new Set(WINUPDATE_ALL_PERMISSIONS))), [
 		"dashboard",
 		"machines",
 		"history",
+		"actions",
 	])
 })
 
@@ -39,6 +43,16 @@ test("state-only permission authorizes machines but not dashboard or history", (
 
 test("item-only permission authorizes history but not dashboard or machines", () => {
 	assert.deepEqual(keys(filterAuthorizedTabs(TABS, [ITEM])), ["history"])
+})
+
+test("action permission gates the actions tab independently", () => {
+	// needs the machine list too (state view)
+	assert.deepEqual(keys(filterAuthorizedTabs(TABS, [ACTION])), [])
+	assert.deepEqual(keys(filterAuthorizedTabs(TABS, [ACTION, ITEM])), ["history"])
+	assert.deepEqual(keys(filterAuthorizedTabs(TABS, [ACTION, STATE])), [
+		"machines",
+		"actions",
+	])
 })
 
 test("no permissions authorizes nothing", () => {

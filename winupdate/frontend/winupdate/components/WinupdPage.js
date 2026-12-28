@@ -25,17 +25,28 @@ export async function createComponent(api) {
 	const WinupdMachines = await MachinesMod.createComponent(api)
 	const HistoryMod = await api.importModule("/extensions/winupdate/components/WinupdHistory.js")
 	const WinupdHistory = await HistoryMod.createComponent(api)
+	const ActionsMod = await api.importModule("/extensions/winupdate/components/WinupdActions.js")
+	const WinupdActions = await ActionsMod.createComponent(api)
 
 	const TABS = [
 		{ key: "dashboard", label: "winupdate.tab_dashboard" },
 		{ key: "machines", label: "winupdate.tab_machines" },
 		{ key: "history", label: "winupdate.tab_history" },
+		{ key: "actions", label: "winupdate.tab_actions" },
 	]
 
 	return {
 		name: "WinupdPage",
 
-		components: { PageHeader, Alert, Loader, WinupdDashboard, WinupdMachines, WinupdHistory },
+		components: {
+			PageHeader,
+			Alert,
+			Loader,
+			WinupdDashboard,
+			WinupdMachines,
+			WinupdHistory,
+			WinupdActions,
+		},
 
 		data() {
 			return {
@@ -134,6 +145,7 @@ export async function createComponent(api) {
 						<WinupdDashboard v-if="activeTab === 'dashboard'" />
 						<WinupdMachines v-else-if="activeTab === 'machines'" />
 						<WinupdHistory v-else-if="activeTab === 'history'" />
+						<WinupdActions v-else-if="activeTab === 'actions'" />
 					</template>
 				</div>
 			</div>
