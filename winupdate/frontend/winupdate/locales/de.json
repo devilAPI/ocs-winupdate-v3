@@ -5,6 +5,7 @@
     "tab_dashboard": "Übersicht",
     "tab_machines": "Maschinen",
     "tab_history": "Update-Verlauf",
+    "overview": "Übersicht",
     "stat_machines": "Meldende Maschinen",
     "stat_pending_reboot": "Maschinen mit ausstehendem Neustart",
     "status_distribution": "Update-Ergebnisse nach Status",

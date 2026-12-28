@@ -6,6 +6,23 @@
 // is intentionally not stored: the dashboard only renders the aggregates.
 import { LatestRequestGate, requestWithRetry } from "../lib/request.js"
 
+// semantic status colors (one distinct color per known status; neutral
+// gray for anything unknown) and localized label keys
+const STATUS_COLORS = {
+	succeeded: "#28a745",
+	"succeeded with errors": "#ffc107",
+	"in progress": "#17a2b8",
+	failed: "#dc3545",
+	aborted: "#fd7e14",
+}
+const STATUS_LABEL_KEYS = {
+	succeeded: "winupdate.status_succeeded",
+	failed: "winupdate.status_failed",
+	"in progress": "winupdate.status_in_progress",
+	"succeeded with errors": "winupdate.status_succeeded_with_errors",
+	aborted: "winupdate.status_aborted",
+}
+
 export async function createComponent(api) {
 	const Alert = api.getComponent("Alert")
 	const Loader = api.getComponent("Loader")
@@ -39,7 +56,10 @@ export async function createComponent(api) {
 				return {
 					chart: { type: "pie" },
 					// apexcharts reads labels from the options object
-					labels: this.statusLabels,
+					labels: this.statusLabels.map((s) => this.statusLabel(s)),
+					colors: this.statusLabels.map(
+						(s) => STATUS_COLORS[(s || "").toLowerCase()] || "#6c757d"
+					),
 					legend: { position: "bottom" },
 				}
 			},
@@ -121,6 +141,11 @@ export async function createComponent(api) {
 			fmtDate(value) {
 				return value ? new Date(value).toLocaleString(this.$i18n.locale) : "-"
 			},
+			// localized status label; unknown statuses keep their raw text
+			statusLabel(status) {
+				const key = STATUS_LABEL_KEYS[(status || "").toLowerCase()]
+				return key ? this.$t(key) : status
+			},
 			statusClass(status) {
 				const s = (status || "").toLowerCase()
 				if (s === "succeeded") return "text-success"
@@ -139,85 +164,88 @@ export async function createComponent(api) {
 				<Alert v-if="errored" variant="danger" :message="errormsg" />
 				<Loader v-else-if="loading" />
 
-				<div v-else class="row mb-4">
-					<div class="col-md-3">
-						<div class="card text-center">
-							<div class="card-body">
-								<h5>{{ machineCount }}</h5>
-								<span class="text-muted">{{ $t('winupdate.stat_machines') }}</span>
+				<div v-else>
+					<div class="row">
+						<div class="col-md-4">
+							<div class="card h-100">
+								<div class="card-header">{{ $t('winupdate.overview') }}</div>
+								<div class="card-body d-flex align-items-center justify-content-around text-center">
+									<div>
+										<h2 class="mb-1 fw-bold">{{ machineCount }}</h2>
+											<span class="text-muted">{{ $t('winupdate.stat_machines') }}</span>
+										</div>
+									<div>
+										<h2 class="mb-1 fw-bold" :class="{ 'text-danger': rebootPendingCount }">
+											{{ rebootPendingCount }}
+										</h2>
+											<span class="text-muted">{{ $t('winupdate.stat_pending_reboot') }}</span>
+										</div>
+									</div>
+								</div>
+							</div>
+						</div>
+						<div class="col-md-8">
+							<div class="card h-100">
+								<div class="card-header">{{ $t('winupdate.status_distribution') }}</div>
+								<div class="card-body">
+									<apexchart
+										v-if="statusSeries.length"
+										type="pie"
+										height="240"
+										:options="chartOptions"
+										:series="statusSeries"
+									/>
+									<div v-else class="text-muted">{{ $t('winupdate.no_data') }}</div>
+								</div>
 							</div>
 						</div>
 					</div>
-					<div class="col-md-3">
-						<div class="card text-center" :class="{ 'border-danger': rebootPendingCount }">
-							<div class="card-body">
-								<h5 :class="{ 'text-danger': rebootPendingCount }">{{ rebootPendingCount }}</h5>
-								<span class="text-muted">{{ $t('winupdate.stat_pending_reboot') }}</span>
+					<div class="row mt-3">
+						<div class="col-md-5" v-if="topMissing.length">
+							<div class="card h-100">
+								<div class="card-header">{{ $t('winupdate.top_missing_title') }}</div>
+								<div class="card-body">
+									<apexchart
+										type="bar"
+										height="280"
+										:options="topMissingChartOptions"
+										:series="topMissingSeries"
+									/>
+								</div>
 							</div>
 						</div>
-					</div>
-					<div class="col-md-6">
-						<div class="card">
-							<div class="card-body">
-								<h6>{{ $t('winupdate.status_distribution') }}</h6>
-								<apexchart
-									v-if="statusSeries.length"
-									type="pie"
-									height="220"
-									:options="chartOptions"
-									:series="statusSeries"
-								/>
-								<div v-else class="text-muted">{{ $t('winupdate.no_data') }}</div>
-							</div>
-						</div>
-					</div>
-
-					<div class="col-md-5" v-if="topMissing.length">
-						<div class="card">
-							<div class="card-header">{{ $t('winupdate.top_missing_title') }}</div>
-							<div class="card-body">
-								<apexchart
-									type="bar"
-									height="280"
-									:options="topMissingChartOptions"
-									:series="topMissingSeries"
-								/>
-							</div>
-						</div>
-					</div>
-
-					<div class="col-md-7">
-						<div class="card">
-							<div class="card-header">{{ $t('winupdate.recent_failed') }}</div>
-							<div class="card-body p-0">
-								<table class="table table-striped mb-0">
-									<thead>
-										<tr>
-											<th>{{ $t('winupdate.kb') }}</th>
-											<th>{{ $t('winupdate.title') }}</th>
-											<th>{{ $t('winupdate.machine') }}</th>
-											<th>{{ $t('winupdate.date') }}</th>
-											<th>{{ $t('winupdate.status') }}</th>
-										</tr>
-									</thead>
-									<tbody>
-										<tr v-for="row in recentFailed" :key="row.id">
-											<td>{{ row.kb || '-' }}</td>
-											<td>{{ row.title }}</td>
-											<td>{{ row.asset_name || ('#' + row.asset) }}</td>
-											<td>{{ row.date || '-' }}</td>
-											<td :class="statusClass(row.status)">{{ row.status }}</td>
-										</tr>
-										<tr v-if="!recentFailed.length">
-											<td colspan="5" class="text-muted">{{ $t('winupdate.no_failed_updates') }}</td>
-										</tr>
-									</tbody>
-								</table>
+						<div class="col-md-7">
+							<div class="card h-100">
+								<div class="card-header">{{ $t('winupdate.recent_failed') }}</div>
+								<div class="card-body p-0">
+									<table class="table table-striped table-hover mb-0">
+										<thead>
+											<tr>
+												<th>{{ $t('winupdate.kb') }}</th>
+												<th>{{ $t('winupdate.title') }}</th>
+												<th>{{ $t('winupdate.machine') }}</th>
+												<th>{{ $t('winupdate.date') }}</th>
+												<th>{{ $t('winupdate.status') }}</th>
+											</tr>
+										</thead>
+										<tbody>
+											<tr v-for="row in recentFailed" :key="row.id">
+												<td>{{ row.kb || '-' }}</td>
+												<td>{{ row.title }}</td>
+												<td>{{ row.asset_name || ('#' + row.asset) }}</td>
+												<td>{{ row.date || '-' }}</td>
+												<td :class="statusClass(row.status)">{{ statusLabel(row.status) }}</td>
+											</tr>
+											<tr v-if="!recentFailed.length">
+												<td colspan="5" class="text-muted">{{ $t('winupdate.no_failed_updates') }}</td>
+											</tr>
+										</tbody>
+									</table>
+								</div>
 							</div>
 						</div>
 					</div>
 				</div>
-			</div>
 		`,
 	}
 }

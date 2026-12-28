@@ -5,6 +5,7 @@
     "tab_dashboard": "Dashboard",
     "tab_machines": "Machines",
     "tab_history": "Update history",
+    "overview": "Overview",
     "stat_machines": "Machines reporting",
     "stat_pending_reboot": "Machines pending reboot",
     "status_distribution": "Update results by status",

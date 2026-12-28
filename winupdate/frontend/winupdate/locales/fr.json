@@ -5,6 +5,7 @@
     "tab_dashboard": "Tableau de bord",
     "tab_machines": "Machines",
     "tab_history": "Historique des mises à jour",
+    "overview": "Aperçu",
     "stat_machines": "Machines rapportant",
     "stat_pending_reboot": "Machines en attente de redémarrage",
     "status_distribution": "Résultats des mises à jour par statut",
