@@ -113,27 +113,29 @@ export async function createComponent(api) {
 		},
 
 		template: `
-			<div class="page-body winupdate-page">
+			<div id="winupdate-page" class="container-xl">
 				<PageHeader :page-title="$t('winupdate.page_title')" />
-				<Loader v-if="permissionsLoading" />
-				<Alert v-else-if="errored" variant="danger" :message="errormsg" />
-				<div v-else-if="canView">
-					<p class="text-muted">{{ $t('winupdate.page_subtitle') }}</p>
-					<ul class="nav nav-tabs mb-3">
-						<li v-for="tab in visibleTabs" :key="tab.key" class="nav-item">
-							<a
-								class="nav-link"
-								:class="{ active: activeTab === tab.key }"
-								href="#"
-								@click.prevent="activeTab = tab.key"
-							>
-								{{ $t(tab.label) }}
-							</a>
-						</li>
-					</ul>
-					<WinupdDashboard v-if="activeTab === 'dashboard'" />
-					<WinupdMachines v-else-if="activeTab === 'machines'" />
-					<WinupdHistory v-else-if="activeTab === 'history'" />
+				<div class="page-body winupdate-page">
+					<Loader v-if="permissionsLoading" />
+					<Alert v-else-if="errored" variant="danger" :message="errormsg" />
+					<template v-else-if="canView">
+						<p class="text-muted">{{ $t('winupdate.page_subtitle') }}</p>
+						<ul class="nav nav-tabs mb-3">
+							<li v-for="tab in visibleTabs" :key="tab.key" class="nav-item">
+								<a
+									class="nav-link"
+									:class="{ active: activeTab === tab.key }"
+									href="#"
+									@click.prevent="activeTab = tab.key"
+								>
+									{{ $t(tab.label) }}
+								</a>
+							</li>
+						</ul>
+						<WinupdDashboard v-if="activeTab === 'dashboard'" />
+						<WinupdMachines v-else-if="activeTab === 'machines'" />
+						<WinupdHistory v-else-if="activeTab === 'history'" />
+					</template>
 				</div>
 			</div>
 		`,
