@@ -5,7 +5,8 @@
 // protection (lib/request.js). The per-machine list the endpoint may return
 // is intentionally not stored: the dashboard only renders the aggregates.
 import { LatestRequestGate, requestWithRetry } from "../lib/request.js"
-import { checkForUpdate } from "../lib/updateCheck.js"
+import { fetchLatestRelease, isNewerVersion } from "../lib/updateCheck.js"
+import { CONSOLE_VERSION } from "../lib/version.js"
 
 // semantic status colors (one distinct color per known status; neutral
 // gray for anything unknown) and localized label keys
@@ -43,9 +44,12 @@ export async function createComponent(api) {
 				statusCounts: {},
 				recentFailed: [],
 				topMissing: [],
-				// update notice: installed version + newer GitHub release
+				// update notice + version card: one shared release lookup
 				installedVersion: "",
-				updateAvailable: null,
+				consoleVersion: CONSOLE_VERSION,
+				latestRelease: null,
+				updateChecked: false,
+				checkingUpdate: false,
 				updateDismissed: false,
 			}
 		},
@@ -75,6 +79,54 @@ export async function createComponent(api) {
 			},
 			topMissingSeries() {
 				return [{ name: "machines", data: this.topMissing.map((row) => row.machines) }]
+			},
+			// Newer release than the BACKEND's version (what is actually loaded
+			// server-side), regardless of the console bundle in the browser.
+			updateAvailable() {
+				if (!this.latestRelease || !this.installedVersion) return null
+				return isNewerVersion(this.latestRelease.version, this.installedVersion)
+					? this.latestRelease
+					: null
+			},
+			// The application server still serves the previous Python code, so
+			// the backend reports no version (or an older one) while the console
+			// already runs the new build. Name that condition instead of showing
+			// a bare "unknown".
+			backendVersionMissing() {
+				return !this.installedVersion
+			},
+			versionMismatch() {
+				return Boolean(
+					this.installedVersion &&
+						this.installedVersion !== String(this.consoleVersion || "")
+				)
+			},
+			updateInfoMessage() {
+				if (this.backendVersionMissing) {
+					return this.$t("winupdate.version_backend_missing", {
+						console: this.consoleVersion,
+					})
+				}
+				if (this.versionMismatch) {
+					return this.$t("winupdate.version_mismatch", {
+						backend: this.installedVersion,
+						console: this.consoleVersion,
+					})
+				}
+				if (!this.updateChecked || this.checkingUpdate) return ""
+				if (!this.latestRelease) return this.$t("winupdate.version_check_failed")
+				return this.updateAvailable
+					? this.$t("winupdate.update_available", {
+							version: this.latestRelease.version,
+							installed: this.installedVersion,
+						  })
+					: this.$t("winupdate.version_up_to_date")
+			},
+			updateInfoClass() {
+				if (this.backendVersionMissing || this.versionMismatch) return "text-warning"
+				if (!this.updateChecked || this.checkingUpdate) return "text-muted"
+				if (!this.latestRelease) return "text-warning"
+				return this.updateAvailable ? "text-warning" : "text-success"
 			},
 			topMissingChartOptions() {
 				return {
@@ -135,9 +187,7 @@ export async function createComponent(api) {
 					this.topMissing = Array.isArray(d.top_missing) ? d.top_missing : []
 					this.installedVersion = String(d.installed_version || "")
 					// best-effort update check; never blocks or breaks the page
-					checkForUpdate(this.installedVersion).then((info) => {
-						this.updateAvailable = info
-					})
+					this.refreshUpdateInfo(false)
 				} catch (e) {
 					if (!this.gate.isCurrent(token)) return
 					this.errormsg = e?.message ?? String(e)
@@ -146,6 +196,20 @@ export async function createComponent(api) {
 					if (this.gate.finish(token)) {
 						this.loading = false
 					}
+				}
+			},
+			// Manual checks bypass the 1h cache (`force`); the dashboard load
+			// reuses it so repeated visits never hit the GitHub API.
+			async refreshUpdateInfo(force = true) {
+				if (this.checkingUpdate) return
+				this.checkingUpdate = true
+				try {
+					this.latestRelease = (await fetchLatestRelease({ force })) || null
+				} catch (e) {
+					this.latestRelease = null
+				} finally {
+					this.updateChecked = true
+					this.checkingUpdate = false
 				}
 			},
 			fmtDate(value) {
@@ -277,6 +341,43 @@ export async function createComponent(api) {
 						</div>
 					</div>
 				</div>
+					<div class="card mt-3">
+						<div class="card-header">{{ $t('winupdate.version_title') }}</div>
+						<div class="card-body">
+							<dl class="row mb-2">
+								<dt class="col-sm-4">{{ $t('winupdate.version_installed') }}</dt>
+								<dd class="col-sm-8">
+									{{ installedVersion || $t('winupdate.version_unknown') }}
+									<span class="text-muted small d-block">{{ $t('winupdate.version_backend_hint') }}</span>
+								</dd>
+								<dt class="col-sm-4">{{ $t('winupdate.version_console') }}</dt>
+								<dd class="col-sm-8">{{ consoleVersion || $t('winupdate.version_unknown') }}</dd>
+								<dt class="col-sm-4">{{ $t('winupdate.version_latest') }}</dt>
+								<dd class="col-sm-8">
+									<span v-if="checkingUpdate" class="text-muted">{{ $t('winupdate.version_checking') }}</span>
+									<span v-else-if="latestRelease">{{ latestRelease.version }}</span>
+									<span v-else-if="updateChecked" class="text-warning">{{ $t('winupdate.version_check_failed') }}</span>
+									<span v-else class="text-muted">{{ $t('winupdate.version_unknown') }}</span>
+								</dd>
+							</dl>
+							<p v-if="updateInfoMessage" class="mb-2" :class="updateInfoClass">{{ updateInfoMessage }}</p>
+							<div class="d-flex gap-2 flex-wrap align-items-center">
+								<button
+									class="btn btn-secondary btn-sm"
+									:disabled="checkingUpdate"
+									@click="refreshUpdateInfo(true)"
+								>
+									{{ $t('winupdate.version_check_now') }}
+								</button>
+								<a
+									v-if="latestRelease"
+									:href="latestRelease.url"
+									target="_blank"
+									rel="noopener"
+								>{{ $t('winupdate.view_on_github') }}</a>
+							</div>
+						</div>
+					</div>
 			</div>
 		`,
 	}
