@@ -166,7 +166,7 @@ export async function createComponent(api) {
 
 				<div v-else>
 					<div class="row">
-						<div class="col-md-4">
+						<div class="col-md-6">
 							<div class="card h-100">
 								<div class="card-header">{{ $t('winupdate.overview') }}</div>
 								<div class="card-body d-flex align-items-center justify-content-center text-center gap-4">
@@ -185,7 +185,7 @@ export async function createComponent(api) {
 								</div>
 							</div>
 						</div>
-						<div class="col-md-8">
+						<div class="col-md-6">
 							<div class="card h-100">
 								<div class="card-header">{{ $t('winupdate.status_distribution') }}</div>
 								<div class="card-body">
