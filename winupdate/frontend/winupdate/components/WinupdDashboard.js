@@ -172,13 +172,13 @@ export async function createComponent(api) {
 						</div>
 					</div>
 
-					<div class="col-12" v-if="topMissing.length">
+					<div class="col-md-5" v-if="topMissing.length">
 						<div class="card">
 							<div class="card-header">{{ $t('winupdate.top_missing_title') }}</div>
 							<div class="card-body">
 								<apexchart
 									type="bar"
-									height="320"
+									height="280"
 									:options="topMissingChartOptions"
 									:series="topMissingSeries"
 								/>
@@ -186,7 +186,7 @@ export async function createComponent(api) {
 						</div>
 					</div>
 
-					<div class="col-12">
+					<div class="col-md-7">
 						<div class="card">
 							<div class="card-header">{{ $t('winupdate.recent_failed') }}</div>
 							<div class="card-body p-0">
