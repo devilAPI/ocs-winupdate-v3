@@ -31,8 +31,13 @@ from permission.permissions import DefaultModelPermissions
 from rest_framework.filters import search_smart_split
 
 from .ingestion import ReportError, assets_with_section, ingest_asset
-from .models import WinupdItem, WinupdState
-from .serializers import WinupdItemSerializer, WinupdStateSerializer
+from .deployment import create_action, delete_action, kind_word, result_summary
+from .models import WinupdAction, WinupdItem, WinupdState
+from .serializers import (
+    WinupdActionCreateSerializer,
+    WinupdItemSerializer,
+    WinupdStateSerializer,
+)
 
 logger = logging.getLogger("extensions.winupdate")
 
@@ -86,6 +91,13 @@ class WinupdateExportThrottle(UserRateThrottle):
 
     scope = "winupdate_export"
     rate = "30/min"
+
+
+class WinupdateActionThrottle(UserRateThrottle):
+    """Bounds action creation (each one builds a deployment package)."""
+
+    scope = "winupdate_action"
+    rate = "10/min"
 
 
 class AssetIngestSerializer(serializers.Serializer):
@@ -644,3 +656,128 @@ class WinupdItemsExportView(_BaseExportView):
                 item.event_id,
                 item.report_id,
             )
+
+
+class WinupdActionPermission(DefaultModelPermissions):
+    """Model permissions on WinupdAction, mapped to the request method.
+
+    DefaultModelPermissions (core) maps GET -> view, POST -> add and
+    DELETE -> delete on the view's queryset model, so the action
+    endpoints stay inside the extension's own permission set:
+    winupdate.view_winupdaction / .add_winupdaction / .delete_winupdaction.
+    """
+
+
+class WinupdActionViewSet(viewsets.ModelViewSet):
+    """On-demand Windows Update actions (scan / install) per machine.
+
+    POST creates one action and one core deployment package (namespace
+    "WinUpd ", see deployment.py); the agent executes winupd-action.ps1 on
+    its next contact and reports through the package's Result rows, which
+    surface as the action's result_summary. DELETE removes the action and
+    only the package this extension created (ownership re-verified).
+
+    Per-asset authorization is enforced on every target at create time:
+    each requested asset must be visible to the requesting user. Results
+    are aggregated with a single GROUP BY per page (no per-action queries).
+    """
+
+    http_method_names = ["get", "post", "delete", "head", "options"]
+    queryset = (
+        WinupdAction.objects.select_related("created_by")
+        .annotate(created_by_name=F("created_by__username"))
+        .all()
+    )
+    serializer_class = None  # set per-method below
+    permission_classes = [WinupdActionPermission]
+    pagination_class = WinupdatePagination
+    ordering = ["-created_at", "id"]
+    throttle_classes = [WinupdateActionThrottle]
+    throttle_scope = "winupdate_action"
+
+    def get_serializer_class(self):
+        from .serializers import WinupdActionSerializer
+
+        if self.action in ("create",):
+            return WinupdActionCreateSerializer
+        return WinupdActionSerializer
+
+    # --- result aggregation: one GROUP BY per page, never per row ---
+
+    def _attach_summaries(self, actions):
+        """Attach a result_summary dict to each action of the page."""
+        from deployment.result.models import Result
+
+        package_ids = [a.package_id for a in actions if a.package_id]
+        counts = {}
+        if package_ids:
+            rows = (
+                Result.objects.filter(package_id__in=package_ids)
+                .values("package_id", "status")
+                .annotate(n=Count("id"))
+            )
+            for row in rows:
+                bucket = counts.setdefault(
+                    row["package_id"], {"success": 0, "pending": 0, "error": 0}
+                )
+                if row["status"] == 0:
+                    bucket["success"] += row["n"]
+                elif row["status"] == 3:
+                    bucket["error"] += row["n"]
+                else:
+                    bucket["pending"] += row["n"]
+        for action in actions:
+            summary = counts.get(action.package_id) or {
+                "success": 0,
+                "pending": 0,
+                "error": 0,
+            }
+            summary["total"] = len(action.asset_ids or [])
+            action.result_summary = summary
+        return actions
+
+    def list(self, request, *args, **kwargs):
+        page = self.paginate_queryset(self.get_queryset())
+        actions = page if page is not None else list(self.get_queryset()[:50])
+        self._attach_summaries(actions)
+        serializer = self.get_serializer(actions, many=True)
+        data = serializer.data
+        if page is not None:
+            return self.get_paginated_response(data)
+        return Response(data)
+
+    def retrieve(self, request, *args, **kwargs):
+        action = self.get_object()
+        self._attach_summaries([action])
+        return Response(self.get_serializer(action).data)
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        asset_ids = serializer.validated_data["asset_ids"]
+        kind = serializer.validated_data["kind"]
+
+        # Per-asset authorization: every requested target must be visible
+        # to this user. Scoped users cannot reach assets outside their
+        # scope through the deployment system.
+        visible = visible_asset_ids_for(request)
+        if visible is not None:
+            allowed = set(
+                visible.filter(id__in=asset_ids).values_list("id", flat=True)
+            )
+            denied = sorted(set(asset_ids) - allowed)
+            if denied:
+                raise ValidationError(
+                    {"asset_ids": f"not visible to this account: {denied}"}
+                )
+
+        action = create_action(kind, asset_ids, user=request.user)
+        self._attach_summaries([action])
+        from .serializers import WinupdActionSerializer
+
+        return Response(WinupdActionSerializer(action).data, status=201)
+
+    def destroy(self, request, *args, **kwargs):
+        action = self.get_object()
+        delete_action(action)
+        return Response(status=204)

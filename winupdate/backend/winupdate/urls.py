@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
+    WinupdActionViewSet,
     WinupdDashboardView,
     WinupdIngestView,
     WinupdItemsExportView,
@@ -13,6 +14,7 @@ from .views import (
 router = DefaultRouter()
 router.register(r"machines", WinupdStateViewSet, basename="winupdmachine")
 router.register(r"items", WinupdItemViewSet, basename="winupditem")
+router.register(r"actions", WinupdActionViewSet, basename="winupdaction")
 
 urlpatterns = [
     # custom action paths must be registered BEFORE the router include:

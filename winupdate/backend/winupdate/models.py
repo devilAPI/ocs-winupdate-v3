@@ -125,3 +125,54 @@ class WinupdWorkerClaim(models.Model):
 
     class Meta:
         ordering = ["key"]
+
+
+KIND_SCAN = "scan"
+KIND_INSTALL = "install"
+ACTION_KINDS = ((KIND_SCAN, "Scan"), (KIND_INSTALL, "Install"))
+
+
+class WinupdAction(models.Model):
+    """One operator-issued on-demand Windows Update action.
+
+    An action (scan or install) is delivered to the target machines through
+    the core v3 deployment system: the extension creates one deployment
+    Package per action (name prefix "WinUpd ", never colliding with any
+    other extension's packages) with a STORE action for the runner script
+    and an EXEC action, plus one core Result row per target asset. The
+    agent downloads and executes the package on its next contact; the
+    machine's own inventory then shows the new update history.
+
+    The action row is the extension's audit trail: which kind, which
+    targets, who issued it and when. Deleting an action row deletes only
+    the package this extension created (ownership is re-verified by the
+    "WinUpd " name prefix before any core row is touched).
+    """
+
+    kind = models.CharField(max_length=16, choices=ACTION_KINDS)
+    # Target asset ids, bounded by deployment.MAX_ACTION_TARGETS. Stored as
+    # a snapshot: the audit trail keeps the exact scope even if the machine
+    # is later deleted or loses its state.
+    asset_ids = models.JSONField(default=list, blank=True)
+    package = models.ForeignKey(
+        "deployment.package.Package",
+        on_delete=models.CASCADE,
+        related_name="winupdate_actions",
+        null=True,
+        blank=True,
+    )
+    created_by = models.ForeignKey(
+        "auth.User",
+        on_delete=models.SET_NULL,
+        related_name="winupdate_actions",
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["kind", "created_at"])]
+
+    def __str__(self):
+        return f"WinUpd {self.kind} #{self.pk}"
