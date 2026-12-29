@@ -1,15 +1,12 @@
-// Settings-tab component tests: the version card's diagnostics and the
-// deployment warnings, exercised through the real computed/method code with a
-// hand-built context (the way Vue would call them).
-//
-// The GitHub lookup itself lives in lib/updateCheck.js and is covered there;
-// here refreshUpdateInfo is stubbed so the tests never touch the network.
+// Settings-tab component tests: the deployment diagnostics and warnings,
+// exercised through the real computed/method code with a hand-built context
+// (the way Vue would call them). The Version & updates card itself is the
+// shared vendored component and is covered in tests/versionCard.test.mjs.
 import test from "node:test"
 import assert from "node:assert/strict"
 
 import { createComponent } from "../components/WinupdSettings.js"
 import { LatestRequestGate } from "../lib/request.js"
-import { CONSOLE_VERSION } from "../lib/version.js"
 
 const api = {
 	getComponent: () => ({}),
@@ -36,10 +33,14 @@ async function settingsCtx(overrides = {}) {
 	return ctx
 }
 
-test("load() reads the settings endpoint into the version card", async () => {
-	const ctx = await settingsCtx({
-		refreshUpdateInfo: async () => {},
-	})
+test("the settings tab embeds the shared VersionUpdatesCard component", async () => {
+	const options = await createComponent(api)
+	assert.ok(options.components.VersionUpdatesCard)
+	assert.equal(options.components.VersionUpdatesCard.name, "VersionUpdatesCard")
+})
+
+test("load() reads the settings endpoint into the diagnostics cards", async () => {
+	const ctx = await settingsCtx()
 	api.http.get = async () => ({
 		data: {
 			installed_version: "1.5.0",
@@ -56,7 +57,7 @@ test("load() reads the settings endpoint into the version card", async () => {
 })
 
 test("load() surfaces a request error instead of an empty card", async () => {
-	const ctx = await settingsCtx({ refreshUpdateInfo: async () => {} })
+	const ctx = await settingsCtx()
 	api.http.get = async () => {
 		throw new Error("Network Error")
 	}
@@ -64,73 +65,6 @@ test("load() surfaces a request error instead of an empty card", async () => {
 	assert.equal(ctx.errored, true)
 	assert.equal(ctx.errormsg, "Network Error")
 	assert.equal(ctx.loading, false)
-})
-
-test("backend and console versions agreeing produce no warning", async () => {
-	const ctx = await settingsCtx({ installedVersion: "1.5.0", consoleVersion: "1.5.0" })
-	assert.equal(ctx.backendVersionMissing, false)
-	assert.equal(ctx.versionMismatch, false)
-})
-
-test("a half-finished deployment is named, not hidden", async () => {
-	const missing = await settingsCtx({ installedVersion: "", consoleVersion: "1.5.0" })
-	assert.equal(missing.backendVersionMissing, true)
-	assert.match(missing.updateInfoMessage, /version_backend_missing/)
-	assert.equal(missing.updateInfoClass, "text-warning")
-
-	const mismatched = await settingsCtx({
-		installedVersion: "1.4.0",
-		consoleVersion: "1.5.0",
-	})
-	assert.equal(mismatched.versionMismatch, true)
-	assert.match(mismatched.updateInfoMessage, /version_mismatch/)
-	assert.equal(mismatched.updateInfoClass, "text-warning")
-})
-
-test("update info distinguishes up to date, outdated and unreachable", async () => {
-	const upToDate = await settingsCtx({
-		installedVersion: CONSOLE_VERSION,
-		latestRelease: { version: CONSOLE_VERSION, url: "u" },
-		updateChecked: true,
-	})
-	assert.equal(upToDate.updateAvailable, null)
-	assert.equal(upToDate.updateInfoMessage, "winupdate.version_up_to_date")
-	assert.equal(upToDate.updateInfoClass, "text-success")
-
-	const outdated = await settingsCtx({
-		installedVersion: "1.4.0",
-		latestRelease: { version: "1.5.0", url: "u" },
-		updateChecked: true,
-	})
-	assert.deepEqual(outdated.updateAvailable, { version: "1.5.0", url: "u" })
-	assert.equal(outdated.updateInfoClass, "text-warning")
-
-	const unreachable = await settingsCtx({
-		installedVersion: CONSOLE_VERSION,
-		updateChecked: true,
-	})
-	assert.equal(unreachable.updateInfoMessage, "winupdate.version_check_failed")
-})
-
-test("a failed manual check keeps the release already shown", async () => {
-	const previous = { version: "1.6.0", url: "https://x/rel" }
-	const ctx = await settingsCtx({
-		installedVersion: "1.5.0",
-		latestRelease: previous,
-	})
-	// offline: fetchLatestRelease must fail silent, not blank the card
-	const realFetch = globalThis.fetch
-	globalThis.fetch = async () => {
-		throw new Error("offline")
-	}
-	try {
-		await ctx.refreshUpdateInfo(true)
-	} finally {
-		globalThis.fetch = realFetch
-	}
-	assert.deepEqual(ctx.latestRelease, previous)
-	assert.equal(ctx.updateChecked, true)
-	assert.equal(ctx.checkingUpdate, false)
 })
 
 test("deployment warning explains pending actions", async () => {

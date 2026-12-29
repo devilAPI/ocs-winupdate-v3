@@ -1,27 +1,27 @@
-// Settings tab: extension version, self-update check and deployment diagnostics.
+// Settings tab: deployment diagnostics and links, plus the shared
+// Version & updates card (components/VersionUpdatesCard.js — the suite-wide
+// vendored implementation, see STYLEGUIDE.md §4.2).
 //
-// Read-only on purpose. It answers the three questions an operator asks when
-// something looks broken, none of which the inventory tabs can answer:
-//
-// - which version is actually loaded (backend vs console bundle),
-// - is a newer release available (manual check bypasses the 1h cache),
-// - will on-demand actions ever run (core deployment enabled, agent
-//   frequency, execution timeouts).
+// Read-only on purpose. Beyond the version card it answers the question none
+// of the inventory tabs can answer: will on-demand actions ever run (core
+// deployment enabled, agent frequency, execution timeouts).
 //
 // The version lookup is shared with the dashboard notice: both call
 // lib/updateCheck.js, so one cached GitHub response serves the whole console.
+// The parent loads the settings endpoint once and passes installed_version to
+// the card, so the tab issues a single diagnostics request.
 import { LatestRequestGate, requestWithRetry } from "../lib/request.js"
-import { fetchLatestRelease, isNewerVersion } from "../lib/updateCheck.js"
-import { CONSOLE_VERSION } from "../lib/version.js"
+import { createComponent as createVersionUpdatesCard } from "./VersionUpdatesCard.js"
 
 export async function createComponent(api) {
 	const Alert = api.getComponent("Alert")
 	const Loader = api.getComponent("Loader")
+	const VersionUpdatesCard = await createVersionUpdatesCard(api)
 
 	return {
 		name: "WinupdSettings",
 
-		components: { Alert, Loader },
+		components: { Alert, Loader, VersionUpdatesCard },
 
 		data() {
 			return {
@@ -29,62 +29,12 @@ export async function createComponent(api) {
 				errored: false,
 				errormsg: null,
 				installedVersion: "",
-				consoleVersion: CONSOLE_VERSION,
 				deployment: {},
 				agent: {},
-				latestRelease: null,
-				updateChecked: false,
-				checkingUpdate: false,
 			}
 		},
 
 		computed: {
-			updateAvailable() {
-				if (!this.latestRelease || !this.installedVersion) return null
-				return isNewerVersion(this.latestRelease.version, this.installedVersion)
-					? this.latestRelease
-					: null
-			},
-			// The application server still serves the previous Python code, so
-			// the backend reports no version (or an older one) while the console
-			// already runs the new build. Name that condition instead of showing
-			// a bare "unknown".
-			backendVersionMissing() {
-				return !this.installedVersion
-			},
-			versionMismatch() {
-				return Boolean(
-					this.installedVersion &&
-						this.installedVersion !== String(this.consoleVersion || "")
-				)
-			},
-			updateInfoMessage() {
-				if (this.backendVersionMissing) {
-					return this.$t("winupdate.version_backend_missing", {
-						console: this.consoleVersion,
-					})
-				}
-				if (this.versionMismatch) {
-					return this.$t("winupdate.version_mismatch", {
-						backend: this.installedVersion,
-						console: this.consoleVersion,
-					})
-				}
-				if (!this.updateChecked || this.checkingUpdate) return ""
-				if (!this.latestRelease) return this.$t("winupdate.version_check_failed")
-				return this.updateAvailable
-					? this.$t("winupdate.update_available", {
-							version: this.latestRelease.version,
-							installed: this.installedVersion,
-					  })
-					: this.$t("winupdate.version_up_to_date")
-			},
-			updateInfoClass() {
-				if (this.backendVersionMissing || this.versionMismatch) return "text-warning"
-				if (!this.updateChecked || this.checkingUpdate) return "text-muted"
-				if (!this.latestRelease) return "text-warning"
-				return this.updateAvailable ? "text-warning" : "text-success"
-			},
 			deploymentEnabled() {
 				return this.deployment.enabled !== false
 			},
@@ -145,8 +95,6 @@ export async function createComponent(api) {
 					this.installedVersion = String(d.installed_version || "")
 					this.deployment = d.deployment || {}
 					this.agent = d.agent || {}
-					// best-effort, cached, never blocks the panel
-					this.refreshUpdateInfo(false)
 				} catch (e) {
 					if (!this.gate.isCurrent(token)) return
 					this.errormsg = e?.message ?? String(e)
@@ -155,22 +103,6 @@ export async function createComponent(api) {
 					if (this.gate.finish(token)) {
 						this.loading = false
 					}
-				}
-			},
-
-			// Manual checks bypass the 1h cache; a failed check never removes the
-			// previously shown release.
-			async refreshUpdateInfo(force = true) {
-				if (this.checkingUpdate) return
-				this.checkingUpdate = true
-				try {
-					const latest = await fetchLatestRelease({ force })
-					if (latest) this.latestRelease = latest
-				} catch (e) {
-					/* offline / rate limit: keep the previous value */
-				} finally {
-					this.updateChecked = true
-					this.checkingUpdate = false
 				}
 			},
 
@@ -198,43 +130,13 @@ export async function createComponent(api) {
 				<Loader v-else-if="loading" />
 
 				<div v-else>
-					<div class="card mb-3">
-						<div class="card-header">{{ $t('winupdate.version_title') }}</div>
-						<div class="card-body">
-							<dl class="row mb-2">
-								<dt class="col-sm-4">{{ $t('winupdate.version_installed') }}</dt>
-								<dd class="col-sm-8">
-									{{ installedVersion || $t('winupdate.version_unknown') }}
-									<span class="text-muted small d-block">{{ $t('winupdate.version_backend_hint') }}</span>
-								</dd>
-								<dt class="col-sm-4">{{ $t('winupdate.version_console') }}</dt>
-								<dd class="col-sm-8">{{ consoleVersion || $t('winupdate.version_unknown') }}</dd>
-								<dt class="col-sm-4">{{ $t('winupdate.version_latest') }}</dt>
-								<dd class="col-sm-8">
-									<span v-if="checkingUpdate" class="text-muted">{{ $t('winupdate.version_checking') }}</span>
-									<span v-else-if="latestRelease">{{ latestRelease.version }}</span>
-									<span v-else-if="updateChecked" class="text-warning">{{ $t('winupdate.version_check_failed') }}</span>
-									<span v-else class="text-muted">{{ $t('winupdate.version_unknown') }}</span>
-								</dd>
-							</dl>
-							<p v-if="updateInfoMessage" class="mb-2" :class="updateInfoClass">{{ updateInfoMessage }}</p>
-							<div class="d-flex gap-2 flex-wrap align-items-center">
-								<button
-									class="btn btn-secondary btn-sm"
-									:disabled="checkingUpdate"
-									@click="refreshUpdateInfo(true)"
-								>
-									{{ $t('winupdate.version_check_now') }}
-								</button>
-								<a
-									v-if="latestRelease"
-									:href="latestRelease.url"
-									target="_blank"
-									rel="noopener"
-								>{{ $t('winupdate.view_on_github') }}</a>
-							</div>
-						</div>
-					</div>
+					<VersionUpdatesCard
+						:installed-version="installedVersion"
+						settings-url="winupdate/settings/"
+						:repo-url="repoUrl"
+						i18n="winupdate"
+						extension-name="WinUpdate"
+					/>
 
 					<div class="card mb-3">
 						<div class="card-header">{{ $t('winupdate.settings_deployment_title') }}</div>

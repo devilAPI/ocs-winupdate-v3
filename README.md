@@ -10,11 +10,11 @@ core v3 deployment system — as a native Django + DRF + Vue extension, without
 core modifications.
 
 [![OCS Inventory 3.x](https://img.shields.io/badge/OCS%20Inventory-3.x-blueviolet)](https://github.com/OCSInventory-NG/OCSInventory-Server-Backend-Rework)
-[![Version](https://img.shields.io/badge/version-1.3.0-blue)](#releases)
+[![Version](https://img.shields.io/badge/version-1.6.0-blue)](#releases)
 [![License: GPLv2](https://img.shields.io/badge/license-GPLv2-green)](LICENSE)
 [![Backend](https://img.shields.io/badge/backend-Django%20%2B%20DRF-092e20)](https://www.django.com/)
 [![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](https://vuejs.org/)
-[![Tests](https://img.shields.io/badge/tests-149%20backend%20%2B%20121%20frontend%20%2B%2099%20installer-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-149%20backend%20%2B%20145%20frontend%20%2B%2099%20installer-brightgreen)](#testing)
 
 *Django + DRF backend · Vue 3 console module · PowerShell collector · zero core modifications*
 
@@ -219,6 +219,24 @@ is a one-time identity-epoch boundary: old-identity rows are replaced and
 preserve `first_seen`. Legacy/partial reports are rejected without deleting
 the last good snapshot.
 
+## Usage
+
+- **Console page** `/winupdate` (menu entry *WinUpdate*): tabs **Dashboard →
+  Machines → History → Actions → Settings**, permission-filtered and
+  deep-linkable via `?tab=`.
+- **Dashboard**: fleet counts, status distribution pie, top missing updates,
+  recent failures, and a dismissible notice when a newer GitHub release
+  exists.
+- **Machines / History**: server-side tables with sorting, filters and
+  complete filtered CSV exports; machine names link to the asset detail page.
+- **Actions**: pick machines, choose *scan* or *install*, confirm — the
+  extension creates a namespaced core deployment package and tracks
+  per-machine results. Actions execute on the agent's next contact.
+- **Settings**: the shared **Version & updates** card (backend / console /
+  latest release, *Check for updates*), read-only core deployment diagnostics
+  that explain pending actions, and project links.
+- **Asset detail**: Windows assets get a native **Windows Update** tab.
+
 ## API
 
 Endpoints live under `/winupdate/` at the backend root (the extension’s
@@ -272,7 +290,7 @@ database rather than inferred from SQLite.
 # Backend: 128 tests (run in an isolated OCS environment)
 python -m pytest extensions/winupdate -q
 
-# Frontend: 118 tests
+# Frontend: 145 tests
 cd winupdate/frontend/winupdate && npm test
 
 # Collector: 109 function checks + 172 full-script checks + independent output verification
@@ -354,10 +372,34 @@ worker-claim and export architecture.
   Microsoft Update endpoints); on isolated networks point the machines at a
   WSUS first.
 
+## Localization
+
+- Console locales: **English, French, German** (`locales/{en,fr,de}.json`),
+  complete and parity-checked by a test; the collector/agent side reports
+  language-neutral data.
+- Keys live under one root namespace (`winupdate.*`), descriptive
+  `snake_case`, `{name}` interpolation — the suite-wide convention recorded
+  in [`STYLEGUIDE.md`](STYLEGUIDE.md). Shared strings ("Check for updates",
+  "Settings", "Version & updates") use identical wording across the suite.
+- To add a language: copy `locales/en.json`, translate, register the code in
+  `plugin.js`'s locale list.
+
+## Extension suite
+
+This extension is part of a three-extension suite for OCS Inventory v3 that
+shares one design system, one Settings/Version-&-updates experience and one
+backend architecture (see [`STYLEGUIDE.md`](STYLEGUIDE.md)):
+
+- [**ocs-runschedules**](https://github.com/devilAPI/ocs-runschedules) —
+  manual triggering of automated actions (schedules) with run audit.
+- [**ocs-pkgmgr**](https://github.com/devilAPI/ocs-pkgmgr) — package manager
+  inventory, deployment and update management for all package managers.
+
 ## Releases
 
 | Tag | Highlights |
 |---|---|
+| `v1.6.0` | Suite unification: shared `VersionUpdatesCard` component extracted from the Settings tab (vendored identically across the suite, `STYLEGUIDE.md` §4.2), `STYLEGUIDE.md` added, README aligned to the suite skeleton (Usage, Localization, Extension suite), Machines tab gains sorting on pending reboot / service state / updates known / failed updates |
 | `v1.0.0` | Initial v3 collector, ingestion, API and Vue module |
 | `v1.0.1` | Per-asset authorization and URL hardening |
 | `v1.0.2` | Scoped ingest and data migration |
@@ -370,8 +412,8 @@ worker-claim and export architecture.
 | `v1.2.0` | Dashboard redesign + Top 10 missing updates chart; installer: apt/distro layout support (env-file, distro venvs, built-SPA console), verified restart prompt + uwsgi/gunicorn unit detection, route smoke check |
 | `v1.3.0` | On-demand actions: scan/install selected machines via core deployment packages (new Actions tab, `WinupdAction` model + throttled action API, `winupd-action.ps1` runner, update-notice banner on the dashboard) |
 | `v1.3.1` | Installer hardening: restarts that cannot be performed/verified no longer roll back a completed install (SysV/forking units like the Debian uwsgi wrapper are accepted); deterministic snapshot ordering (no more false "content differs" in recovery) + JSON-column snapshot support; systemd unit ownership no longer overmatches `/usr` units on system-python backends; bounded interactive restart prompt. Frontend: the core "No inventory data available" fallback is hidden in the asset tab at any wrapper depth (Vue rewrites the pane class; the rule now keys on the data attribute) |
-| `v1.5.0` | Settings tab: version/update card moved there from the dashboard (backend/console/latest + manual check), plus read-only core deployment diagnostics (`GET /winupdate/settings/`) that explain pending actions — deployment disabled, agent frequency, execution timeout too short for installs — and a links card |
 | `v1.4.0` | Update-check logic aligned with the sibling pkgmgr extension: shared `fetchLatestRelease({ force })` lookup, a Version & updates card on the dashboard (backend / console / latest release, manual cache-bypassing check) and a console-version test that keeps `lib/version.js` in step with `extension.json` |
+| `v1.5.0` | Settings tab: version/update card moved there from the dashboard (backend/console/latest + manual check), plus read-only core deployment diagnostics (`GET /winupdate/settings/`) that explain pending actions — deployment disabled, agent frequency, execution timeout too short for installs — and a links card |
 
 ## Project layout
 
