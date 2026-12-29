@@ -58,6 +58,7 @@
         "version_unknown": "inconnue",
         "version_backend_missing": "Le serveur applicatif ne signale pas encore de version — redémarrez-le pour charger le code {console}.",
         "version_mismatch": "La console ({console}) et le backend ({backend}) diffèrent — redémarrez le serveur applicatif pour charger le nouveau code backend.",
+        "version_mismatch_console_older": "La console ({console}) est PLUS ANCIENNE que le backend ({backend}) — le navigateur utilise un ancien bundle frontend : redéployez les fichiers frontend (plugin.js, components/, lib/, locales/) et forcez le rechargement du navigateur. Redémarrer le serveur applicatif n'y changera rien.",
         "settings_deployment_title": "Déploiement (coeur)",
         "settings_deployment_enabled": "Module de déploiement",
         "settings_agent_frequency_label": "Fréquence d'inventaire des agents (heures)",

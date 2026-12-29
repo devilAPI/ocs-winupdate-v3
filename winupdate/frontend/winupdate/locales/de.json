@@ -58,6 +58,7 @@
         "version_unknown": "unbekannt",
         "version_backend_missing": "Der Anwendungsserver meldet noch keine Version — starten Sie ihn neu, damit der Code {console} geladen wird.",
         "version_mismatch": "Konsole {console} und Backend {backend} unterscheiden sich — starten Sie den Anwendungsserver neu, um den neuen Backend-Code zu laden.",
+        "version_mismatch_console_older": "Die Konsole ({console}) ist ÄLTER als das Backend ({backend}) — der Browser verwendet ein veraltetes Frontend-Bundle: Stellen Sie die Frontend-Dateien (plugin.js, components/, lib/, locales/) erneut bereit und laden Sie den Browser neu (Hard Reload). Ein Neustart des Anwendungsservers hilft nicht.",
         "settings_deployment_title": "Deployment (Kern)",
         "settings_deployment_enabled": "Deployment-Modul",
         "settings_agent_frequency_label": "Inventarisierungsintervall der Agents (Stunden)",

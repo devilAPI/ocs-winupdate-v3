@@ -58,6 +58,7 @@
         "version_unknown": "unknown",
         "version_backend_missing": "The application server does not report a version yet — restart it so the {console} code is loaded.",
         "version_mismatch": "Console {console} and backend {backend} differ — restart the application server to load the new backend code.",
+        "version_mismatch_console_older": "Console {console} is OLDER than backend {backend} — the browser runs a stale frontend bundle: redeploy the frontend files (plugin.js, components/, lib/, locales/) and hard-refresh the browser. Restarting the application server will not help.",
         "settings_deployment_title": "Deployment (core)",
         "settings_deployment_enabled": "Deployment module",
         "settings_agent_frequency_label": "Agent inventory frequency (hours)",

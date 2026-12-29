@@ -83,6 +83,17 @@ export async function createComponent(api) {
 						this.backendVersion !== String(this.consoleVersion || "")
 				)
 			},
+			// Direction matters: console newer than backend means the app
+			// server was not restarted after the files were updated; backend
+			// newer than console means the browser runs a stale frontend
+			// bundle (files not redeployed or cached modules) — restarting
+			// the app server cannot fix that.
+			consoleOlderThanBackend() {
+				return (
+					this.versionMismatch &&
+					isNewerVersion(this.backendVersion, String(this.consoleVersion || ""))
+				)
+			},
 			updateInfoMessage() {
 				if (this.backendVersionMissing) {
 					return this.t("version_backend_missing", {
@@ -90,10 +101,15 @@ export async function createComponent(api) {
 					})
 				}
 				if (this.versionMismatch) {
-					return this.t("version_mismatch", {
-						backend: this.backendVersion,
-						console: this.consoleVersion,
-					})
+					return this.consoleOlderThanBackend
+						? this.t("version_mismatch_console_older", {
+								backend: this.backendVersion,
+								console: this.consoleVersion,
+							})
+						: this.t("version_mismatch", {
+								backend: this.backendVersion,
+								console: this.consoleVersion,
+							})
 				}
 				if (!this.updateChecked || this.checkingUpdate) return ""
 				if (!this.latestRelease) return this.t("version_check_failed")

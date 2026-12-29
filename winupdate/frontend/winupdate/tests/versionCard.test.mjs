@@ -115,8 +115,19 @@ test("a half-finished deployment is named, not hidden", async () => {
 
 	const mismatched = await cardCtx({ installedVersion: "1.4.0" })
 	assert.equal(mismatched.versionMismatch, true)
+	assert.equal(mismatched.consoleOlderThanBackend, false)
 	assert.match(mismatched.updateInfoMessage, /version_mismatch/)
 	assert.equal(mismatched.updateInfoClass, "text-warning")
+})
+
+test("a backend newer than the console names the stale frontend bundle", async () => {
+	// the operator restarted the app server, but the browser still runs the
+	// old frontend files: the hint must point at the frontend, not the server
+	const ctx = await cardCtx({ installedVersion: "1.7.0" })
+	assert.equal(ctx.versionMismatch, true)
+	assert.equal(ctx.consoleOlderThanBackend, true)
+	assert.match(ctx.updateInfoMessage, /^winupdate\.version_mismatch_console_older/)
+	assert.equal(ctx.updateInfoClass, "text-warning")
 })
 
 test("update info distinguishes up to date, outdated and unreachable", async () => {

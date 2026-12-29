@@ -193,10 +193,15 @@ Behavior contract (identical in all three):
   version (deployed `extension.json` first, core extension registry as
   fallback) plus deployment/agent diagnostics.
 - Card shows: installed (backend), console, latest versions; **"Check for
-  updates"** button; and the two failure-mode hints:
+  updates"** button; and the failure-mode hints, which are **direction-aware**:
   - *backend reports nothing* (`version_backend_missing`),
-  - *console and backend differ* (`version_mismatch`) — makes half-finished
-    deployments visible.
+  - *console newer than backend* (`version_mismatch`) — files updated, app
+    server not restarted,
+  - *backend newer than console* (`version_mismatch_console_older`) — the
+    browser runs a stale frontend bundle; the hint points at redeploying the
+    frontend files and hard-refreshing, not at restarting the app server.
+    Together these make half-finished deployments visible instead of silently
+    serving stale code.
 - Card title: "`<Extension name>` — Version & updates" (via the
   `extension-name` prop).
 - Dashboard update notice: **dismissible**, identical behavior in all three

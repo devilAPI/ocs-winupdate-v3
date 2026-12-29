@@ -10,11 +10,11 @@ core v3 deployment system — as a native Django + DRF + Vue extension, without
 core modifications.
 
 [![OCS Inventory 3.x](https://img.shields.io/badge/OCS%20Inventory-3.x-blueviolet)](https://github.com/OCSInventory-NG/OCSInventory-Server-Backend-Rework)
-[![Version](https://img.shields.io/badge/version-1.6.0-blue)](#releases)
+[![Version](https://img.shields.io/badge/version-1.6.1-blue)](#releases)
 [![License: GPLv2](https://img.shields.io/badge/license-GPLv2-green)](LICENSE)
 [![Backend](https://img.shields.io/badge/backend-Django%20%2B%20DRF-092e20)](https://www.django.com/)
 [![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](https://vuejs.org/)
-[![Tests](https://img.shields.io/badge/tests-149%20backend%20%2B%20145%20frontend%20%2B%2099%20installer-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-149%20backend%20%2B%20146%20frontend%20%2B%2099%20installer-brightgreen)](#testing)
 
 *Django + DRF backend · Vue 3 console module · PowerShell collector · zero core modifications*
 
@@ -94,11 +94,14 @@ pass, or immediately after an authorized manual ingest.
   (what the application server actually loaded), the console version of the
   bundle in the browser (`lib/version.js`, kept in step with `extension.json`
   by a test) and the latest GitHub release, with a **Check for updates**
-  button that bypasses the one-hour cache. The card names the two failure
-  modes that a version number alone cannot: *backend reports nothing* (files
-  updated, server not restarted) and *console and backend differ* (same
-  cause, caught earlier) - which is how a half-finished deployment becomes
-  visible instead of silently serving stale code.
+  button that bypasses the one-hour cache. The card names the failure
+  modes that a version number alone cannot, direction-aware: *backend reports
+  nothing* (files updated, server not restarted), *console newer than
+  backend* (same cause, caught earlier) and *backend newer than console*
+  (stale frontend bundle in the browser - redeploy the frontend files and
+  hard-refresh, restarting the app server cannot help) - which is how a
+  half-finished deployment becomes visible instead of silently serving stale
+  code.
 - The same tab shows the three core knobs that decide whether an on-demand
   action ever runs (deployment enabled, agent inventory frequency, command
   execution timeout) and warns when a value is set so low that a Windows
@@ -290,7 +293,7 @@ database rather than inferred from SQLite.
 # Backend: 128 tests (run in an isolated OCS environment)
 python -m pytest extensions/winupdate -q
 
-# Frontend: 145 tests
+# Frontend: 146 tests
 cd winupdate/frontend/winupdate && npm test
 
 # Collector: 109 function checks + 172 full-script checks + independent output verification
@@ -399,6 +402,7 @@ backend architecture (see [`STYLEGUIDE.md`](STYLEGUIDE.md)):
 
 | Tag | Highlights |
 |---|---|
+| `v1.6.1` | Version card: the backend/console mismatch hint is now direction-aware — a backend newer than the console (stale frontend bundle in the browser) tells the operator to redeploy the frontend files and hard-refresh instead of wrongly blaming the application server |
 | `v1.6.0` | Suite unification: shared `VersionUpdatesCard` component extracted from the Settings tab (vendored identically across the suite, `STYLEGUIDE.md` §4.2), `STYLEGUIDE.md` added, README aligned to the suite skeleton (Usage, Localization, Extension suite), Machines tab gains sorting on pending reboot / service state / updates known / failed updates |
 | `v1.0.0` | Initial v3 collector, ingestion, API and Vue module |
 | `v1.0.1` | Per-asset authorization and URL hardening |
