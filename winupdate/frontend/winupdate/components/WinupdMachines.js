@@ -57,15 +57,10 @@ export async function createComponent(api) {
 			},
 			// columns the backend cannot order on (ordering_fields of the
 			// machines endpoint: asset_name, last_search, last_install,
-			// last_scan)
+			// last_scan, pending_reboot, service_state, history_count,
+			// failed_count)
 			nonsortable() {
-				return [
-					"pending_reboot",
-					"service_state",
-					"history_count",
-					"failed_count",
-					"actions",
-				]
+				return ["actions"]
 			},
 		},
 

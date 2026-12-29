@@ -287,7 +287,16 @@ class WinupdStateViewSet(AssetScopeMixin, viewsets.ReadOnlyModelViewSet):
     permission_classes = [DefaultModelPermissions]
     pagination_class = WinupdatePagination
     ordering = ["-last_scan", "id"]
-    ordering_fields = ["asset_name", "last_search", "last_install", "last_scan"]
+    ordering_fields = [
+        "asset_name",
+        "last_search",
+        "last_install",
+        "last_scan",
+        "pending_reboot",
+        "service_state",
+        "history_count",
+        "failed_count",
+    ]
     search_fields = MACHINE_SEARCH_FIELDS
 
     def get_queryset(self):

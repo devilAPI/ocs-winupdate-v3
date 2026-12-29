@@ -320,6 +320,35 @@ def test_asset_name_ordering_is_valid(ingested):
             assert response.status_code == 200
 
 
+def test_machines_state_columns_are_orderable(ingested, assets):
+    """pending_reboot/service_state/history_count/failed_count order the list."""
+    admin = User.objects.create_superuser("stateordering", "s@a.a", "pw")
+    factory = APIRequestFactory()
+    WinupdState.objects.filter(asset=assets[0]).update(
+        pending_reboot=True, service_state="Stopped", history_count=9, failed_count=7
+    )
+    WinupdState.objects.filter(asset=assets[1]).update(
+        pending_reboot=False, service_state="Running", history_count=1, failed_count=0
+    )
+
+    def _names(ordering):
+        request = factory.get("/winupdate/machines/", {"ordering": ordering})
+        force_authenticate(request, user=admin)
+        response = WinupdStateViewSet.as_view({"get": "list"})(request)
+        assert response.status_code == 200, ordering
+        return [r["asset_name"] for r in response.data["results"]]
+
+    # False sorts before True; "Running" before "Stopped"; counts ascending
+    assert _names("pending_reboot") == ["OUT-001", "IN-001"]
+    assert _names("-pending_reboot") == ["IN-001", "OUT-001"]
+    assert _names("service_state") == ["OUT-001", "IN-001"]
+    assert _names("-service_state") == ["IN-001", "OUT-001"]
+    assert _names("history_count") == ["OUT-001", "IN-001"]
+    assert _names("-history_count") == ["IN-001", "OUT-001"]
+    assert _names("failed_count") == ["OUT-001", "IN-001"]
+    assert _names("-failed_count") == ["IN-001", "OUT-001"]
+
+
 def test_invalid_ordering_falls_back_to_deterministic_default(ingested):
     admin = User.objects.create_superuser("orderingadmin2", "p@a.a", "pw")
     factory = APIRequestFactory()
